@@ -1,0 +1,15 @@
+/.tools/
+/.venv/
+/.aws/
+/.ollama/
+.phase00-write.*
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
