@@ -38,3 +38,15 @@ See the [Phase 01 verification guide](docs/phase-01.md) for the manifests, comma
 | Final health and resources | Both fault switches were false, inventory had its original replica, and all four orders test requests returned HTTP 200. See the guide for the closing resource snapshot and the earlier Grafana verification sample. |
 
 See the [Phase 02 guide](docs/phase-02.md) for deployment, local UI access, incident commands, trace IDs, and recovery evidence.
+
+## Phase 03 · Verification complete
+
+| Check | Result |
+| --- | --- |
+| CLI provider selection | Mock is the default. Ollama and Bedrock require explicit selection. |
+| Local inference | Ollama returned `READY` with `qwen2.5:1.5b` and reported 36 prompt tokens and 2 output tokens. |
+| Bedrock Nova Micro | A single live Converse call using the `xentinelops-personal` SSO role returned `READY` with 8 prompt tokens and 3 output tokens. Python measured 1,940.021 ms. |
+| Bedrock Haiku 5.5 | Account access was reported blocked even though the agreement status showed `AVAILABLE`. |
+| Offline verification | Seven simulated Bedrock tests, CLI selection and limit checks, and `make check` passed. |
+
+See the [Phase 03 guide](docs/phase-03.md) for commands, observed results, and the scope of the request limits.

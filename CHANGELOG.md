@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Phase 03
+
+- Added a shared Python chat interface and CLI with mock as the default and explicit Ollama and Bedrock providers.
+- Added provider socket timeouts and per-request output token limits, with usage and latency reporting.
+- Verified Ollama locally and Bedrock Nova Micro with the SSO role. Recorded the reported Haiku 5.5 account access block despite an `AVAILABLE` agreement.
+- Verified the simulated Bedrock tests, CLI selection and limit wiring, and `make check` offline.
+
 ### Phase 02
 
 - Added the orders and inventory FastAPI demo, container images, and Kubernetes manifests for `xentinelops-demo`.
