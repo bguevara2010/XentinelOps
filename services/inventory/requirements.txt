@@ -1,0 +1,6 @@
+fastapi==0.135.3
+opentelemetry-distro==0.61b0
+opentelemetry-exporter-otlp-proto-http==1.40.0
+opentelemetry-instrumentation-fastapi==0.61b0
+prometheus-client==0.24.1
+uvicorn==0.41.0

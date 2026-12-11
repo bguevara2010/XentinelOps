@@ -1,0 +1,108 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus
+  namespace: xentinelops-demo
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 5s
+      scrape_timeout: 4s
+      evaluation_interval: 5s
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets: [alertmanager.xentinelops-demo.svc.cluster.local:9093]
+    rule_files:
+      - /etc/prometheus/inventory-rules.yml
+    scrape_configs:
+      - job_name: orders
+        static_configs:
+          - targets: [orders.xentinelops-demo.svc.cluster.local:8000]
+      - job_name: inventory
+        static_configs:
+          - targets: [inventory.xentinelops-demo.svc.cluster.local:8000]
+  inventory-rules.yml: |
+    groups:
+      - name: inventory
+        rules:
+          - alert: InventoryHighErrorRate
+            expr: |
+              (
+                sum(increase(http_requests_total{job="inventory",status=~"5.."}[1m]))
+                /
+                sum(increase(http_requests_total{job="inventory"}[1m]))
+              ) > 0.30
+              and
+              sum(increase(http_requests_total{job="inventory"}[1m])) >= 10
+            for: 20s
+            labels:
+              service: inventory
+            annotations:
+              summary: Inventory HTTP 5xx ratio is above 30%
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+  namespace: xentinelops-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      securityContext:
+        fsGroup: 65534
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.13.4
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=6h
+            - --rules.alert.resend-delay=5s
+          ports:
+            - name: http
+              containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+              readOnly: true
+            - name: data
+              mountPath: /prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+  namespace: xentinelops-demo
+spec:
+  type: ClusterIP
+  selector:
+    app: prometheus
+  ports:
+    - name: http
+      port: 9090
+      targetPort: http
