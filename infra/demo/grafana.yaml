@@ -30,7 +30,7 @@ data:
       "uid": "xentinelops-http",
       "title": "XentinelOps HTTP Services",
       "schemaVersion": 39,
-      "version": 1,
+      "version": 2,
       "editable": false,
       "refresh": "10s",
       "time": {
@@ -140,6 +140,180 @@ data:
               "expr": "1000 * histogram_quantile(0.95, sum by (job, le) (rate(http_request_duration_seconds_bucket{job=~\"orders|inventory\"}[1m])))",
               "legendFormat": "{{job}}",
               "range": true
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "title": "Kubernetes Health",
+          "type": "row",
+          "collapsed": false,
+          "gridPos": {
+            "h": 1,
+            "w": 24,
+            "x": 0,
+            "y": 24
+          },
+          "panels": []
+        },
+        {
+          "id": 5,
+          "title": "Deployment replicas",
+          "type": "stat",
+          "gridPos": {
+            "h": 6,
+            "w": 8,
+            "x": 0,
+            "y": 25
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "min": 0,
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "blue"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "textMode": "value_and_name",
+            "graphMode": "none",
+            "colorMode": "value"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "kube_deployment_spec_replicas{job=\"kube-state-metrics\",namespace=\"xentinelops-demo\",deployment=~\"orders|inventory\"}",
+              "legendFormat": "{{deployment}} desired",
+              "instant": true,
+              "range": false
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "kube_deployment_status_replicas_available{job=\"kube-state-metrics\",namespace=\"xentinelops-demo\",deployment=~\"orders|inventory\"}",
+              "legendFormat": "{{deployment}} available",
+              "instant": true,
+              "range": false
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "title": "Pod Ready",
+          "type": "stat",
+          "gridPos": {
+            "h": 6,
+            "w": 8,
+            "x": 8,
+            "y": 25
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "min": 0,
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "blue"
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Not Ready",
+                      "color": "red"
+                    },
+                    "1": {
+                      "text": "Ready",
+                      "color": "green"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "textMode": "value_and_name",
+            "graphMode": "none",
+            "colorMode": "value"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "kube_pod_status_ready{job=\"kube-state-metrics\",namespace=\"xentinelops-demo\",pod=~\"(orders|inventory)-[a-z0-9]+-[a-z0-9]+\",condition=\"true\"}",
+              "legendFormat": "{{pod}}",
+              "instant": true,
+              "range": false
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "title": "Container restarts",
+          "type": "stat",
+          "gridPos": {
+            "h": 6,
+            "w": 8,
+            "x": 16,
+            "y": 25
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0,
+              "min": 0,
+              "color": {
+                "mode": "fixed",
+                "fixedColor": "blue"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "textMode": "value_and_name",
+            "graphMode": "none",
+            "colorMode": "value"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "kube_pod_container_status_restarts_total{job=\"kube-state-metrics\",namespace=\"xentinelops-demo\",pod=~\"(orders|inventory)-[a-z0-9]+-[a-z0-9]+\"}",
+              "legendFormat": "{{pod}} / {{container}}",
+              "instant": true,
+              "range": false
             }
           ]
         }

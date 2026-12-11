@@ -22,6 +22,9 @@ data:
       - job_name: inventory
         static_configs:
           - targets: [inventory.xentinelops-demo.svc.cluster.local:8000]
+      - job_name: kube-state-metrics
+        static_configs:
+          - targets: [kube-state-metrics.xentinelops-demo.svc.cluster.local:8080]
   inventory-rules.yml: |
     groups:
       - name: inventory
