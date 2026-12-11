@@ -474,3 +474,101 @@ The kubelet Summary API reported the following container memory working sets and
 | Jaeger | 24.74 | 2.09 |
 | Orders | 85.46 | 85.74 |
 | Prometheus | 36.93 | 4.99 |
+
+## Kubernetes health dashboard
+
+Prometheus `prom/prometheus:v3.13.4` and Grafana `grafana/grafana:13.4.0` use versioned container tags in the demo manifests. Prometheus reads its scrape configuration from a ConfigMap, and Grafana provisions the **XentinelOps HTTP Services** dashboard from its ConfigMap. The Kubernetes Health row follows the three HTTP panels.
+
+kube-state-metrics `v2.19.0` uses the Kubernetes 1.35 client. Its service account can list and watch Deployments and Pods in `xentinelops-demo`. The exporter collects four metric families and serves them through a ClusterIP Service on port 8080. Prometheus scrapes `/metrics` every five seconds.
+
+```bash
+kubectl --context kind-xentinelops apply -f infra/demo/kube-state-metrics.yaml
+kubectl --context kind-xentinelops -n xentinelops-demo rollout status deployment/kube-state-metrics
+kubectl --context kind-xentinelops apply -f infra/demo/prometheus.yaml -f infra/demo/grafana.yaml
+```
+
+For an existing Prometheus instance, wait for the projected ConfigMap to include the new job. Validate and reload the configuration in place to retain the data on the pod's `emptyDir`.
+
+```bash
+kubectl --context kind-xentinelops -n xentinelops-demo exec deployment/prometheus -- \
+  grep -F 'job_name: kube-state-metrics' /etc/prometheus/prometheus.yml
+kubectl --context kind-xentinelops -n xentinelops-demo exec deployment/prometheus -- \
+  promtool check config /etc/prometheus/prometheus.yml
+kubectl --context kind-xentinelops -n xentinelops-demo exec deployment/prometheus -- kill -HUP 1
+```
+
+Grafana picks up the dashboard after the ConfigMap projection refreshes and the file provisioner polls it. The dashboard uses the following instant PromQL queries in panel order. Deployment names are matched exactly. Pod queries match the names generated for the orders and inventory ReplicaSets. Pod Ready maps the value for `condition="true"` to Ready (1) or Not Ready (0). The restart counter applies to each container in its current pod.
+
+```promql
+kube_deployment_spec_replicas{job="kube-state-metrics",namespace="xentinelops-demo",deployment=~"orders|inventory"}
+kube_deployment_status_replicas_available{job="kube-state-metrics",namespace="xentinelops-demo",deployment=~"orders|inventory"}
+kube_pod_status_ready{job="kube-state-metrics",namespace="xentinelops-demo",pod=~"(orders|inventory)-[a-z0-9]+-[a-z0-9]+",condition="true"}
+kube_pod_container_status_restarts_total{job="kube-state-metrics",namespace="xentinelops-demo",pod=~"(orders|inventory)-[a-z0-9]+-[a-z0-9]+"}
+```
+
+On December 11, 2026, the Prometheus targets API reported the exporter as `up` with an empty scrape error. All four queries returned two series through Prometheus and the Grafana datasource. The dashboard showed one available and one desired replica for each Deployment, both pods Ready, and zero restarts for both containers. RBAC checks confirmed that the service account could read the required resources in the demo namespace and could neither list pods in `default`, list Secrets in the demo namespace, nor update Deployments.
+
+### Controlled inventory readiness test
+
+On December 11, 2026, the test sent requests to `GET /orders/demo-001` through a loopback port-forward, with a one-second pause between requests and a unique sampled W3C trace ID per request. The desired replica count stayed at one. The temporary patch changed the inventory readiness path from `/healthz` to `/inventory-readiness-test-404`. It also set `maxSurge: 0` and `maxUnavailable: 1` so the old Ready pod could be removed before its replacement became Ready. The startup and liveness probes kept their original paths.
+
+The test saved the live Deployment and prepared a JSON patch to restore the entire original readiness probe and rollout strategy before sending the fault patch. It applied the restoration in a cleanup handler, waited for the rollout, and compared the full restored Deployment spec with the saved spec. They matched exactly.
+
+The following commands show the mutation and cleanup. Run the traffic loop in a separate terminal with `kubectl --context kind-xentinelops -n xentinelops-demo port-forward svc/orders 18182:8000` active.
+
+```bash
+while true; do
+  trace_id=$(openssl rand -hex 16)
+  printf '%s trace_id=%s\n' "$(date -u +%FT%TZ)" "$trace_id"
+  curl -sS --max-time 5 -w '\nHTTP %{http_code}\n' \\
+    -H "traceparent: 00-${trace_id}-$(openssl rand -hex 8)-01" \\
+    http://127.0.0.1:18182/orders/demo-001
+  sleep 1
+done
+```
+
+Run the readiness change in a Bash subshell with `jq` available. Check the dashboard while the change is active.
+
+```bash
+(
+  set -e
+  demo() { kubectl --context kind-xentinelops -n xentinelops-demo "$@"; }
+  trial=$(mktemp -d)
+  demo get deployment inventory -o json > "$trial/original.json"
+  jq -e '.spec.replicas == 1 and .status.availableReplicas == 1 and
+    .spec.template.spec.containers[0].name == "inventory" and
+    .spec.template.spec.containers[0].readinessProbe.httpGet.path == "/healthz"' \\
+    "$trial/original.json"
+  jq '[
+    {op:"replace", path:"/spec/strategy", value:.spec.strategy},
+    {op:"replace", path:"/spec/template/spec/containers/0/readinessProbe",
+     value:.spec.template.spec.containers[0].readinessProbe}
+  ]' "$trial/original.json" > "$trial/restore.json"
+  restore() {
+    demo patch deployment inventory --type=json --patch-file "$trial/restore.json" &&
+      demo rollout status deployment/inventory --timeout=120s
+  }
+  trap restore EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  demo patch deployment inventory --type=json -p '[
+    {"op":"test","path":"/spec/replicas","value":1},
+    {"op":"replace","path":"/spec/strategy","value":{"type":"RollingUpdate","rollingUpdate":{"maxSurge":0,"maxUnavailable":1}}},
+    {"op":"replace","path":"/spec/template/spec/containers/0/readinessProbe/httpGet/path","value":"/inventory-readiness-test-404"}
+  ]'
+  sleep 30
+)
+```
+
+| Time (UTC) | Observation |
+| --- | --- |
+| 21:41:14 | Prometheus and the Grafana datasource reported inventory at 1 available / 1 desired. |
+| 21:41:16–21:41:43 | Six checks through both APIs, roughly five seconds apart, reported inventory at 0 available / 1 desired. Orders stayed at 1/1. |
+| 21:41:18 | Orders returned HTTP 502 with `Invalid response from inventory` for `demo-001`. |
+| 21:41:43 | Applied the saved restoration patch. The original strategy was RollingUpdate with `maxSurge: 25%` and `maxUnavailable: 25%`. |
+| 21:42:27 | The inventory rollout completed and both APIs reported 1/1. |
+| 21:42:28 | Orders returned HTTP 200 with `{"sku":"demo-001","available":true}`. |
+
+Across the run, the traffic loop recorded 56 HTTP 502 responses and six HTTP 200 responses. A five-second range query through the Grafana datasource returned the full inventory sequence, including 14 consecutive zero samples. Orders remained at one available replica across the same window. To inspect the transition after recovery, run the available-replicas query above in Grafana Explore over 21:41:10–21:42:35 UTC on December 11, 2026. The dashboard's instant stat panels show the latest state.
+
+Jaeger returned trace `b594a7099ef2c8ba20a99c70e047250c` for the sampled HTTP 502. The orders server span recorded status 502 and its HTTP client span was marked as an error. With the Jaeger UI port-forward running, open `/trace/b594a7099ef2c8ba20a99c70e047250c` on the local Jaeger endpoint.
