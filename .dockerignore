@@ -1,0 +1,11 @@
+**
+!services/
+!services/http_observability.py
+!services/orders/
+!services/orders/Dockerfile
+!services/orders/main.py
+!services/orders/requirements.txt
+!services/inventory/
+!services/inventory/Dockerfile
+!services/inventory/main.py
+!services/inventory/requirements.txt

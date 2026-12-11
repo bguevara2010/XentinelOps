@@ -25,3 +25,16 @@ See the [Phase 00 verification guide](docs/phase-00.md) for commands and observe
 | Manual Hubble observation | Relay was healthy. Observed forwarded TCP traffic and policy-denied drops during the smoke test. |
 
 See the [Phase 01 verification guide](docs/phase-01.md) for the manifests, commands, and observed results.
+
+## Phase 02 · Verification complete
+
+| Check | Result |
+| --- | --- |
+| Demo deployment | Orders, inventory, Jaeger, Prometheus, Alertmanager, and Grafana each reached 1/1 ready replicas in `kind-xentinelops`. |
+| Observability | Prometheus scraped both services. Grafana automatically provisioned the dashboard and returned data for request rate, HTTP 5xx percentage, and p95 latency. JSON logs and all three distributed HTTP spans shared a trace ID. |
+| Controlled HTTP 500 | Inventory returned 500 and orders returned 502 for `demo-500`. `InventoryHighErrorRate` fired at an observed 96.25% 5xx ratio and reached the local Alertmanager receiver. After recovery the one-minute 5xx increase was zero, Prometheus was inactive, and Alertmanager returned no matching alert. |
+| Controlled latency | The Prometheus inventory mean for `demo-slow` went from 3.875 ms to 1,004.503 ms and back to 4.105 ms. The normal control SKU stayed below 5 ms in inventory. |
+| Inventory scale-down | With zero ready inventory endpoints, orders returned 502 and the HTTPX span recorded a connection refusal. Restoring the original replica returned orders to HTTP 200. |
+| Final health and resources | Both fault switches were false, inventory had its original replica, and all four orders test requests returned HTTP 200. See the guide for the closing resource snapshot and the earlier Grafana verification sample. |
+
+See the [Phase 02 guide](docs/phase-02.md) for deployment, local UI access, incident commands, trace IDs, and recovery evidence.
