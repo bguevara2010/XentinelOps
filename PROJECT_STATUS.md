@@ -50,3 +50,14 @@ See the [Phase 02 guide](docs/phase-02.md) for deployment, local UI access, inci
 | Offline verification | Seven simulated Bedrock tests, CLI selection and limit checks, and `make check` passed. |
 
 See the [Phase 03 guide](docs/phase-03.md) for commands, observed results, and the scope of the request limits.
+
+## Phase 04 · Verification complete
+
+| Check | Result |
+| --- | --- |
+| kagent installation | Both Helm releases deployed at `0.10.7` in `kind-xentinelops`. PostgreSQL, controller, and UI reached 1/1, and the PostgreSQL PVC was Bound. |
+| Permission checks | The controller's administrative permissions are scoped to `kagent`. Its identity could neither read Secrets nor modify or scale Deployments in `xentinelops-demo`. The separate MCP identity could get only the named orders and inventory Deployments and could not read Secrets, list Deployments, or modify or scale them. |
+| Local investigation | The single agent used bridge-only Ollama with `qwen2.5:1.5b` and the sole tool `get_deployment_health`. The first incident attempt returned text without an MCP invocation and was excluded as tool evidence. The repeated question produced a verified invocation. |
+| Fault and recovery | Inventory available replicas went from 1 to 0 to 1 while one replica remained desired. Orders returned HTTP 200, 502, and 200 for `demo-001`. MCP results matched Kubernetes during the fault and after the original Deployment spec was restored. |
+
+See the [Phase 04 guide](docs/phase-04.md) for the install commands, RBAC checks, A2A task IDs, and restoration evidence.

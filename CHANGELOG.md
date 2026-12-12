@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Phase 04
+
+- Installed kagent 0.10.7 in Kind with the bundled agents and MCP servers disabled and the controller RBAC scoped to its namespace.
+- Added a read-only Deployment health MCP server and a single Ollama-backed investigator. Verified that the tool identity can get only orders and inventory and cannot read Secrets, list Deployments, or mutate or scale them.
+- Recorded a controlled inventory readiness incident and recovery. Available replicas went from 1 to 0 to 1 and orders returned HTTP 200, 502, and 200. The first incident response omitted the MCP invocation. The repeated question and recovery both produced verified MCP results.
+
 ### Phase 03
 
 - Added a shared Python chat interface and CLI with mock as the default and explicit Ollama and Bedrock providers.

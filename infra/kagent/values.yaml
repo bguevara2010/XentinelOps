@@ -1,0 +1,38 @@
+rbac:
+  namespaces: [kagent]
+kmcp:
+  enabled: false
+substrate:
+  enabled: false
+kagent-tools:
+  enabled: false
+grafana-mcp:
+  enabled: false
+k8s-agent:
+  enabled: false
+kgateway-agent:
+  enabled: false
+istio-agent:
+  enabled: false
+promql-agent:
+  enabled: false
+observability-agent:
+  enabled: false
+argo-rollouts-agent:
+  enabled: false
+helm-agent:
+  enabled: false
+cilium-policy-agent:
+  enabled: false
+cilium-manager-agent:
+  enabled: false
+cilium-debug-agent:
+  enabled: false
+providers:
+  default: ollama
+  ollama:
+    model: qwen2.5:1.5b
+    config:
+      host: http://172.18.0.1:11434
+      options:
+        num_ctx: "4096"
