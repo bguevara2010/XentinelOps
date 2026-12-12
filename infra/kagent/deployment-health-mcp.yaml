@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: deployment-health-mcp
+  namespace: kagent
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: deployment-health-mcp
+  namespace: xentinelops-demo
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["orders", "inventory"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: deployment-health-mcp
+  namespace: xentinelops-demo
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: deployment-health-mcp
+subjects:
+  - kind: ServiceAccount
+    name: deployment-health-mcp
+    namespace: kagent
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deployment-health-mcp
+  namespace: kagent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: deployment-health-mcp
+  template:
+    metadata:
+      labels:
+        app: deployment-health-mcp
+    spec:
+      serviceAccountName: deployment-health-mcp
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp
+          image: xentinelops/deployment-health-mcp:phase-04
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            tcpSocket:
+              port: http
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 192Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: deployment-health-mcp
+  namespace: kagent
+spec:
+  type: ClusterIP
+  selector:
+    app: deployment-health-mcp
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

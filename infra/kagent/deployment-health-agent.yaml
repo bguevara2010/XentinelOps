@@ -1,0 +1,51 @@
+apiVersion: kagent.dev/v1alpha2
+kind: RemoteMCPServer
+metadata:
+  name: deployment-health-mcp
+  namespace: kagent
+spec:
+  description: Read live replica counts for orders and inventory.
+  protocol: STREAMABLE_HTTP
+  url: http://deployment-health-mcp.kagent.svc.cluster.local:8000/mcp
+  allowedNamespaces:
+    from: Same
+  timeout: 15s
+---
+apiVersion: kagent.dev/v1alpha2
+kind: Agent
+metadata:
+  name: deployment-health-investigator
+  namespace: kagent
+spec:
+  description: Report observed deployment replica counts for the XentinelOps demo.
+  type: Declarative
+  declarative:
+    modelConfig: default-model-config
+    runtime: go
+    stream: false
+    shareTools: false
+    systemMessage: |
+      Investigas el estado de Deployments de solo lectura. Tu primera acción
+      ante una pregunta de réplicas debe ser llamar a get_deployment_health.
+      En «inventory en xentinelops-demo», inventory es el deployment y
+      xentinelops-demo es el namespace. Para esa consulta, llama a la herramienta
+      con {"namespace":"xentinelops-demo","deployment":"inventory"}.
+      Usa orders en el argumento deployment si se pregunta por orders.
+      Si la herramienta devuelve datos, informa sus conteos exactos de réplicas
+      deseadas, listas y disponibles. Si falla o no devuelve datos, informa que
+      no pudiste obtenerlos. Nunca inventes conteos. Responde en el idioma del usuario.
+    tools:
+      - type: McpServer
+        mcpServer:
+          apiGroup: kagent.dev
+          kind: RemoteMCPServer
+          name: deployment-health-mcp
+          toolNames:
+            - get_deployment_health
+    a2aConfig:
+      skills:
+        - id: deployment-health
+          name: Deployment health
+          description: Read desired, ready, and available replicas for demo workloads.
+          tags:
+            - read-only
