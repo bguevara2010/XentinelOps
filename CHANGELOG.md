@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Phase 05
+
+- Added a FastAPI and LangGraph incident workflow with SQLite checkpoints and explicit resume.
+- Added verified A2A evidence, deterministic diagnoses, and an opt-in direct MCP fallback with a single reserved summary attempt per incident.
+- Verified live fallback and GET recovery. Nova Micro used 119 input and 64 output tokens. The summary was truncated and incorrectly began expanding MCP. Verified replica counts and the deterministic finding were preserved separately.
+
 ### Phase 04
 
 - Installed kagent 0.10.7 in Kind with the bundled agents and MCP servers disabled and the controller RBAC scoped to its namespace.

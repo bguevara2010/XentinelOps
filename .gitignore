@@ -13,3 +13,4 @@ __pycache__/
 *.tfstate.*
 *.tfvars
 *.tfvars.json
+/.xentinelops/

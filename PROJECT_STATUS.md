@@ -61,3 +61,15 @@ See the [Phase 03 guide](docs/phase-03.md) for commands, observed results, and t
 | Fault and recovery | Inventory available replicas went from 1 to 0 to 1 while one replica remained desired. Orders returned HTTP 200, 502, and 200 for `demo-001`. MCP results matched Kubernetes during the fault and after the original Deployment spec was restored. |
 
 See the [Phase 04 guide](docs/phase-04.md) for the install commands, RBAC checks, A2A task IDs, and restoration evidence.
+
+## Phase 05 · Verification complete
+
+| Check | Result |
+| --- | --- |
+| Incident orchestration | FastAPI and LangGraph completed simulated investigations and resumed a paused run from SQLite after an API restart. |
+| Evidence and diagnosis | Live A2A evidence matched Kubernetes. Verified MCP counts produced deterministic findings. Unverified evidence retained its rejection reason. |
+| Live fallback and recovery | An A2A connection error triggered direct MCP and one Nova Micro attempt. Direct MCP verified 1 desired, 1 ready, and 1 available inventory replica. GET recovered the completed result from SQLite. |
+| Summary quality | Nova Micro reported 119 input tokens and 64 output tokens. The summary was truncated and incorrectly began expanding MCP as “Master Control”. The verified diagnosis was stored separately. |
+| Review checks | All 19 offline tests, `make check`, and `git diff --check` passed. |
+
+See the [Phase 05 guide](docs/phase-05.md) for configuration, checkpoint recovery, and the live incident ID.

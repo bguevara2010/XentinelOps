@@ -1,0 +1,345 @@
+"""Local, checkpointed incident orchestration with simulated or verified A2A evidence."""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from functools import partial
+import math
+import os
+from pathlib import Path
+import re
+from threading import Lock
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI, HTTPException
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, StringConstraints
+from typing_extensions import NotRequired, TypedDict
+
+from xentinelops_a2a import (
+    DEFAULT_AGENT_URL,
+    DeploymentHealthClient,
+    EvidenceError,
+    UnverifiedEvidence,
+    VerifiedEvidence,
+)
+from xentinelops_fallback import DeploymentHealthFallback, FallbackSummary
+from xentinelops_llm import MockProvider
+
+Service = Literal["orders", "inventory", "unknown"]
+ExecutionStatus = Literal[
+    "submitted",
+    "triaged",
+    "awaiting_diagnosis",
+    "evidence_collected",
+    "completed",
+    "investigation_incomplete",
+    "needs_context",
+]
+
+class SimulatedEvidence(TypedDict):
+    simulated: Literal[True]
+    fixture: str
+    observation: str
+
+
+Evidence = SimulatedEvidence | VerifiedEvidence | UnverifiedEvidence
+
+
+class SimulatedDiagnosis(TypedDict):
+    summary: str
+    model: str
+    provider_reply: str
+
+
+class VerifiedDiagnosis(TypedDict):
+    source: Literal["kagent_a2a", "direct_mcp"]
+    invocation_id: str
+    finding: Literal["no_available_replicas", "below_desired_availability", "desired_availability_met"]
+    observed: VerifiedEvidence
+    cause_status: Literal["unverified"]
+    unchecked: list[str]
+
+
+Diagnosis = SimulatedDiagnosis | VerifiedDiagnosis
+
+
+class IncidentState(TypedDict):
+    report: str
+    affected_service: Service
+    evidence: list[Evidence]
+    diagnosis: Diagnosis | None
+    fallback_summary: NotRequired[FallbackSummary]
+    status: ExecutionStatus
+
+
+class IncidentResponse(IncidentState):
+    incident_id: str
+    pending_nodes: list[str]
+
+
+class IncidentRequest(BaseModel):
+    report: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    pause_before_diagnosis: bool = False
+
+
+def triage(state: IncidentState) -> dict:
+    match = re.search(r"\b(orders|inventory)\b", state["report"], re.IGNORECASE)
+    return {"affected_service": match.group().lower() if match else "unknown", "status": "triaged"}
+
+
+
+def route_after_triage(
+    state: IncidentState,
+) -> Literal["collect_evidence", "needs_context"]:
+    if state["affected_service"] == "unknown":
+        return "needs_context"
+
+    return "collect_evidence"
+
+
+def mark_needs_context(state: IncidentState) -> dict:
+    return {"status": "needs_context"}
+
+def collect_evidence(
+    state: IncidentState, *, a2a_client: DeploymentHealthClient | None = None
+) -> dict:
+    service = state["affected_service"]
+    if a2a_client is not None:
+        deployment = "inventory" if service == "orders" and re.search(r"\b502\b", state["report"]) else service
+        return {
+            "evidence": [a2a_client.fetch(deployment)],
+            "status": "evidence_collected",
+        }
+    fixtures = {
+        "orders": ("orders-upstream", "An example orders request returned HTTP 502 while querying inventory."),
+        "inventory": ("inventory-replicas", "Example inventory replica counts are 1 desired and 0 available."),
+        "unknown": ("unknown-service", "No deployment fixture matches the reported service."),
+    }
+    fixture, observation = fixtures[service]
+    return {
+        "evidence": [{"simulated": True, "fixture": fixture, "observation": observation}],
+        "status": "awaiting_diagnosis",
+    }
+
+
+def route_after_evidence(
+    state: IncidentState, *, fallback_enabled: bool = False,
+) -> Literal["diagnosis", "diagnose_verified", "collect_fallback", "investigation_incomplete"]:
+    evidence = state["evidence"]
+    if evidence and all(item["simulated"] for item in evidence):
+        return "diagnosis"
+    if any(not item["simulated"] and item["verified"] for item in evidence):
+        return "diagnose_verified"
+    if fallback_enabled and fallback_trigger(state) is not None:
+        return "collect_fallback"
+    return "investigation_incomplete"
+
+
+def fallback_trigger(state: IncidentState) -> UnverifiedEvidence | None:
+    return next((
+        item for item in state["evidence"]
+        if not item["simulated"] and not item["verified"]
+        and item["reason"] in ("a2a_connection_error", "a2a_timeout")
+    ), None)
+
+
+def collect_fallback(state: IncidentState, *, fallback: DeploymentHealthFallback | None) -> dict:
+    trigger = fallback_trigger(state)
+    if fallback is None or trigger is None:
+        return mark_investigation_incomplete(state)
+    record: FallbackSummary = {
+        "reason": trigger["reason"],
+        "provider": "bedrock",
+        "model": fallback.model_id,
+        "status": "pending",
+        "input_tokens": None,
+        "output_tokens": None,
+        "text": None,
+        "error": None,
+    }
+    try:
+        observation = fallback.collect(trigger["namespace"], trigger["deployment"])
+    except EvidenceError as exc:
+        return {"fallback_summary": {**record, "status": "mcp_failed", "error": str(exc)}}
+    return {"evidence": [*state["evidence"], observation], "fallback_summary": record}
+
+
+def finish_fallback(
+    state: IncidentState, config: RunnableConfig, *, fallback: DeploymentHealthFallback | None
+) -> dict:
+    record = state.get("fallback_summary")
+    if record is None or record["status"] != "pending":
+        return mark_investigation_incomplete(state)
+    observation = next((
+        item for item in state["evidence"]
+        if not item["simulated"] and item["verified"] and item["source"] == "direct_mcp"
+    ), None)
+    if observation is None:
+        return mark_investigation_incomplete(state)
+    result = diagnose_verified(state)
+    if fallback is None or fallback.model_id != record["model"]:
+        result["fallback_summary"] = {**record, "status": "failed", "error": "fallback_configuration_changed"}
+        return result
+    result["fallback_summary"] = fallback.summarize(config["configurable"]["thread_id"], record, observation)
+    return result
+
+
+def diagnose_verified(state: IncidentState) -> dict:
+    evidence = next(
+        item for item in state["evidence"] if not item["simulated"] and item["verified"]
+    )
+    available = evidence["available_replicas"]
+    if available == 0:
+        finding = "no_available_replicas"
+    elif available < evidence["desired_replicas"]:
+        finding = "below_desired_availability"
+    else:
+        finding = "desired_availability_met"
+    diagnosis: VerifiedDiagnosis = {
+        "source": evidence["source"],
+        "invocation_id": evidence["invocation_id"],
+        "finding": finding,
+        "observed": evidence,
+        "cause_status": "unverified",
+        "unchecked": [
+            "Why the Deployment has the observed replica counts.",
+            "Whether the Deployment state caused the reported symptom.",
+        ],
+    }
+    return {"diagnosis": diagnosis, "status": "completed"}
+
+
+def mark_investigation_incomplete(state: IncidentState) -> dict:
+    return {"diagnosis": None, "status": "investigation_incomplete"}
+
+
+def diagnose(state: IncidentState) -> dict:
+    evidence = state["evidence"]
+    if not evidence or not all(item["simulated"] for item in evidence):
+        return {}
+    observation = evidence[0]["observation"]
+    result = MockProvider().chat([
+        {"role": "system", "content": "Evaluate the report using only the simulated evidence."},
+        {"role": "user", "content": f"Report: {state['report']}\nSimulated evidence: {observation}"},
+    ])
+    return {
+        "diagnosis": {
+            "summary": f"Simulated diagnosis. {observation} This fixture does not establish a live incident cause.",
+            "model": result.model,
+            "provider_reply": result.text,
+        },
+        "status": "completed",
+    }
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    db_path = Path(os.environ.get("XENTINELOPS_CHECKPOINT_DB", ".xentinelops/incidents.sqlite3"))
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    mode = os.environ.get("XENTINELOPS_EVIDENCE_MODE", "simulated")
+    if mode not in ("simulated", "a2a"):
+        raise ValueError("XENTINELOPS_EVIDENCE_MODE must be simulated or a2a")
+    a2a_client = None
+    if mode == "a2a":
+        timeout = float(os.environ.get("XENTINELOPS_A2A_TIMEOUT", "120"))
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("XENTINELOPS_A2A_TIMEOUT must be positive and finite")
+        a2a_client = DeploymentHealthClient(os.environ.get("XENTINELOPS_A2A_URL", DEFAULT_AGENT_URL), timeout)
+    fallback_flag = os.environ.get("XENTINELOPS_ENABLE_FALLBACK", "false")
+    if fallback_flag not in ("true", "false"):
+        raise ValueError("XENTINELOPS_ENABLE_FALLBACK must be true or false")
+    fallback = DeploymentHealthFallback(db_path) if mode == "a2a" and fallback_flag == "true" else None
+    workflow = StateGraph(IncidentState)
+    workflow.add_node("triage", triage)
+    workflow.add_node("collect_evidence", partial(collect_evidence, a2a_client=a2a_client))
+    workflow.add_node("diagnosis", diagnose)
+    workflow.add_node("diagnose_verified", diagnose_verified)
+    workflow.add_node("investigation_incomplete", mark_investigation_incomplete)
+    workflow.add_node("needs_context", mark_needs_context)
+    workflow.add_node("collect_fallback", partial(collect_fallback, fallback=fallback))
+    workflow.add_node("finish_fallback", partial(finish_fallback, fallback=fallback))
+    workflow.add_edge(START, "triage")
+    workflow.add_conditional_edges(
+        "triage",
+        route_after_triage,
+        {"collect_evidence": "collect_evidence", "needs_context": "needs_context"},
+    )
+    workflow.add_conditional_edges(
+        "collect_evidence",
+        partial(route_after_evidence, fallback_enabled=fallback is not None),
+        {
+            "diagnosis": "diagnosis",
+            "diagnose_verified": "diagnose_verified",
+            "collect_fallback": "collect_fallback",
+            "investigation_incomplete": "investigation_incomplete",
+        },
+    )
+    workflow.add_edge("collect_fallback", "finish_fallback")
+    workflow.add_edge("finish_fallback", END)
+    workflow.add_edge("diagnose_verified", END)
+    workflow.add_edge("investigation_incomplete", END)
+    workflow.add_edge("diagnosis", END)
+    workflow.add_edge("needs_context", END)
+    with SqliteSaver.from_conn_string(str(db_path)) as checkpointer:
+        app.state.graph = workflow.compile(checkpointer=checkpointer)
+        app.state.execution_lock = Lock()
+        yield
+
+
+app = FastAPI(title="XentinelOps Incident Orchestration", lifespan=lifespan)
+
+
+def thread_config(incident_id: UUID) -> RunnableConfig:
+    return {"configurable": {"thread_id": str(incident_id)}}
+
+
+def incident_response(incident_id: UUID) -> IncidentResponse:
+    snapshot = app.state.graph.get_state(thread_config(incident_id))
+    if not snapshot.values:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return {
+        **snapshot.values,
+        "incident_id": str(incident_id),
+        "pending_nodes": list(snapshot.next),
+    }
+
+
+@app.post("/incidents", status_code=201)
+def create_incident(body: IncidentRequest) -> IncidentResponse:
+    incident_id = uuid4()
+    state: IncidentState = {
+        "report": body.report,
+        "affected_service": "unknown",
+        "evidence": [],
+        "diagnosis": None,
+        "status": "submitted",
+    }
+    with app.state.execution_lock:
+        app.state.graph.invoke(
+            state,
+            thread_config(incident_id),
+            interrupt_before=(
+                ["diagnosis", "diagnose_verified", "finish_fallback"] if body.pause_before_diagnosis else None
+            ),
+            durability="sync",
+        )
+        return incident_response(incident_id)
+
+
+@app.get("/incidents/{incident_id}")
+def get_incident(incident_id: UUID) -> IncidentResponse:
+    with app.state.execution_lock:
+        return incident_response(incident_id)
+
+
+@app.post("/incidents/{incident_id}/resume")
+def resume_incident(incident_id: UUID) -> IncidentResponse:
+    with app.state.execution_lock:
+        incident = incident_response(incident_id)
+        if incident["pending_nodes"]:
+            app.state.graph.invoke(None, thread_config(incident_id), durability="sync")
+            return incident_response(incident_id)
+        return incident
