@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Phase 07
+
+- Added a dedicated local pgvector database, Ollama embeddings, and transactional indexing for two operational runbooks.
+- Added optional incident knowledge retrieval with checkpointed references and an independent evidence and diagnosis path.
+- Added explicit incident closure, deterministic RCA drafts, approval, and Markdown export. Verified that only approved RCA exports enter the index and that repeat loads retain one copy of the laboratory example.
+
 ### Phase 06
 
 - Added persistent Alertmanager webhook deduplication with stable incident IDs across retries, concurrent deliveries, and API restarts.

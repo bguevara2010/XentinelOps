@@ -85,3 +85,14 @@ See the [Phase 05 guide](docs/phase-05.md) for configuration, checkpoint recover
 | Review checks | All 34 tests, `make check`, and `git diff --check` passed. |
 
 See the [Phase 06 guide](docs/phase-06.md) for commands, incident IDs, and verification details.
+
+## Phase 07 · Verification complete
+
+| Check | Result |
+| --- | --- |
+| Local retrieval | The dedicated pgvector database indexed two runbooks using 384-dimensional Ollama embeddings. HTTP 502 and latency searches ranked the matching runbook first. |
+| Index lifecycle | Reloads kept seven unique runbook sections. An edit updated the text and vector. Removed sections and files disappeared, and a mid-load failure preserved the previous index. |
+| Incident knowledge | FastAPI saved the retrieved references to SQLite. GET returned the same references after reopening the API. Empty and failed lookups preserved the diagnosis flow. |
+| RCA lifecycle | Closed and approved a laboratory incident using its saved draft. An index timeout preserved approval, and repeat loads stored one RCA. A new HTTP 502 incident retrieved the prior RCA with its laboratory and simulation flags and kept its own diagnosis. |
+
+See the [Phase 07 guide](docs/phase-07.md) for reproduction commands and the approved laboratory example.
