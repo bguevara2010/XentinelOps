@@ -7,8 +7,16 @@ data:
   alertmanager.yml: |
     route:
       receiver: local
+      routes:
+        - receiver: incident-webhook
+          matchers:
+            - 'alertname="InventoryHighErrorRate"'
     receivers:
       - name: local
+      - name: incident-webhook
+        webhook_configs:
+          - url: http://172.18.0.1:18086/webhooks/alertmanager
+            send_resolved: true
 ---
 apiVersion: apps/v1
 kind: Deployment

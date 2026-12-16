@@ -25,7 +25,9 @@ from xentinelops_a2a import (
     UnverifiedEvidence,
     VerifiedEvidence,
 )
+from xentinelops_alertmanager import AlertOccurrences, AlertResult, WebhookPayload, WebhookResult
 from xentinelops_fallback import DeploymentHealthFallback, FallbackSummary
+from xentinelops_github import GitHubCorrelation, GitHubHistory
 from xentinelops_llm import MockProvider
 
 Service = Literal["orders", "inventory", "unknown"]
@@ -72,6 +74,7 @@ class IncidentState(TypedDict):
     evidence: list[Evidence]
     diagnosis: Diagnosis | None
     fallback_summary: NotRequired[FallbackSummary]
+    github_correlation: NotRequired[GitHubCorrelation]
     status: ExecutionStatus
 
 
@@ -284,6 +287,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     workflow.add_edge("diagnosis", END)
     workflow.add_edge("needs_context", END)
     with SqliteSaver.from_conn_string(str(db_path)) as checkpointer:
+        app.state.alert_occurrences = AlertOccurrences(checkpointer.conn)
+        app.state.github_history = None
+        if os.environ.get("XENTINELOPS_ENABLE_GITHUB") == "true":
+            hours = int(os.environ.get("XENTINELOPS_GITHUB_WINDOW_HOURS", "24"))
+            timeout = float(os.environ.get("XENTINELOPS_GITHUB_TIMEOUT", "5"))
+            if hours <= 0 or not math.isfinite(timeout) or timeout <= 0:
+                raise ValueError("GitHub window and timeout must be positive")
+            app.state.github_history = GitHubHistory(hours, timeout)
+        app.state.slack_notifications = None
+        channel_id = os.environ.get("XENTINELOPS_SLACK_CHANNEL_ID", "").strip()
+        if channel_id:
+            token = os.environ.get("SLACK_BOT_TOKEN", "").strip()
+            if not token:
+                raise ValueError("SLACK_BOT_TOKEN is required when XENTINELOPS_SLACK_CHANNEL_ID is set")
+            from xentinelops_slack_notifications import SlackNotifications
+
+            app.state.slack_notifications = SlackNotifications(checkpointer.conn, channel_id, token)
         app.state.graph = workflow.compile(checkpointer=checkpointer)
         app.state.execution_lock = Lock()
         yield
@@ -307,26 +327,59 @@ def incident_response(incident_id: UUID) -> IncidentResponse:
     }
 
 
-@app.post("/incidents", status_code=201)
-def create_incident(body: IncidentRequest) -> IncidentResponse:
-    incident_id = uuid4()
+def start_incident(
+    incident_id: UUID, report: str, *, pause_before_diagnosis: bool = False
+) -> IncidentResponse:
     state: IncidentState = {
-        "report": body.report,
+        "report": report,
         "affected_service": "unknown",
         "evidence": [],
         "diagnosis": None,
         "status": "submitted",
     }
+    app.state.graph.invoke(
+        state,
+        thread_config(incident_id),
+        interrupt_before=(
+            ["diagnosis", "diagnose_verified", "finish_fallback"] if pause_before_diagnosis else None
+        ),
+        durability="sync",
+    )
+    return incident_response(incident_id)
+
+
+@app.post("/incidents", status_code=201)
+def create_incident(body: IncidentRequest) -> IncidentResponse:
     with app.state.execution_lock:
-        app.state.graph.invoke(
-            state,
-            thread_config(incident_id),
-            interrupt_before=(
-                ["diagnosis", "diagnose_verified", "finish_fallback"] if body.pause_before_diagnosis else None
-            ),
-            durability="sync",
-        )
-        return incident_response(incident_id)
+        return start_incident(uuid4(), body.report, pause_before_diagnosis=body.pause_before_diagnosis)
+
+
+@app.post("/webhooks/alertmanager")
+def ingest_alertmanager(payload: WebhookPayload) -> WebhookResult:
+    results = []
+    with app.state.execution_lock:
+        for alert in payload.alerts:
+            incident_id = None
+            if alert.status == "firing":
+                incident_id, report = app.state.alert_occurrences.reserve(alert)
+                config = thread_config(incident_id)
+                snapshot = app.state.graph.get_state(config)
+                if snapshot.next:
+                    app.state.graph.invoke(None, config, durability="sync")
+                elif not snapshot.values:
+                    start_incident(incident_id, report)
+                if app.state.github_history is not None and "github_correlation" not in snapshot.values:
+                    correlation = app.state.github_history.lookup(alert.startsAt)
+                    app.state.graph.update_state(config, {"github_correlation": correlation})
+                if app.state.slack_notifications is not None:
+                    app.state.slack_notifications.notify(alert, incident_response(incident_id))
+            results.append(AlertResult(
+                fingerprint=alert.fingerprint,
+                startsAt=alert.startsAt,
+                status=alert.status,
+                incident_id=incident_id,
+            ))
+    return WebhookResult(alerts=results)
 
 
 @app.get("/incidents/{incident_id}")
