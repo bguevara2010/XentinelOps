@@ -73,3 +73,15 @@ See the [Phase 04 guide](docs/phase-04.md) for the install commands, RBAC checks
 | Review checks | All 19 offline tests, `make check`, and `git diff --check` passed. |
 
 See the [Phase 05 guide](docs/phase-05.md) for configuration, checkpoint recovery, and the live incident ID.
+
+## Phase 06 · Verification complete
+
+| Check | Result |
+| --- | --- |
+| Alertmanager ingestion | The webhook deduplicated firing alerts by fingerprint and UTC start time across repeat deliveries and API restarts. A retry recovered the reserved ID after a failure before checkpoint creation. Resolved alerts created no incident. |
+| Live inventory incident | Repeated firing deliveries reused one incident ID. Orders returned HTTP 502 during the controlled fault and HTTP 200 after recovery. The resolved delivery returned a null incident ID, and the Alertmanager timing was restored. |
+| Slack | The Socket Mode command passed offline handler tests. The live webhook test recorded one confirmed Slack publication for two firing deliveries. |
+| GitHub correlation | The live lookup saved two commits from `main` in the 24-hour window ending at the alert start. The incident retained its diagnosis. |
+| Review checks | All 34 tests, `make check`, and `git diff --check` passed. |
+
+See the [Phase 06 guide](docs/phase-06.md) for commands, incident IDs, and verification details.

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Phase 06
+
+- Added persistent Alertmanager webhook deduplication with stable incident IDs across retries, concurrent deliveries, and API restarts.
+- Added the Slack Socket Mode incident command and optional webhook notifications. A live test confirmed one Slack publication for repeated firing deliveries.
+- Added optional read-only GitHub commit correlation on main. A live lookup saved two commits in the alert's 24-hour window and preserved the diagnosis.
+
 ### Phase 05
 
 - Added a FastAPI and LangGraph incident workflow with SQLite checkpoints and explicit resume.

@@ -1,0 +1,17 @@
+{
+  "version": "4",
+  "receiver": "local",
+  "status": "firing",
+  "groupLabels": {"alertname": "InventoryHighErrorRate"},
+  "commonLabels": {"alertname": "InventoryHighErrorRate", "service": "inventory"},
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {"alertname": "InventoryHighErrorRate", "service": "inventory"},
+      "annotations": {"summary": "Inventory HTTP 5xx ratio is above 30%"},
+      "startsAt": "2026-12-15T22:10:00.123456789Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "fingerprint": "3f0b10de20262601"
+    }
+  ]
+}
