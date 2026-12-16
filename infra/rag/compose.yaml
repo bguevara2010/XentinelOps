@@ -1,0 +1,19 @@
+name: xentinelops-rag
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    environment:
+      POSTGRES_DB: xentinelops_rag
+      POSTGRES_USER: xentinelops
+      POSTGRES_PASSWORD: ${XENTINELOPS_RAG_DB_PASSWORD:-rag-local-dev}
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - rag-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "xentinelops", "-d", "xentinelops_rag"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  rag-data:

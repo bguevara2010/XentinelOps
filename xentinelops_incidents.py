@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from functools import partial
 import math
 import os
@@ -29,6 +30,10 @@ from xentinelops_alertmanager import AlertOccurrences, AlertResult, WebhookPaylo
 from xentinelops_fallback import DeploymentHealthFallback, FallbackSummary
 from xentinelops_github import GitHubCorrelation, GitHubHistory
 from xentinelops_llm import MockProvider
+from xentinelops_rca import (
+    RCA_DIR, ClosureRequest, IncidentClosure, RCAApproval, RCAReference,
+    closure_record, draft_rca, export_approved_rca,
+)
 
 Service = Literal["orders", "inventory", "unknown"]
 ExecutionStatus = Literal[
@@ -68,12 +73,31 @@ class VerifiedDiagnosis(TypedDict):
 Diagnosis = SimulatedDiagnosis | VerifiedDiagnosis
 
 
+class KnowledgeChunk(TypedDict):
+    text: str
+    title: str
+    path: str
+    section: str
+    score: float
+    source_type: NotRequired[Literal["runbook", "rca"]]
+    rca: NotRequired[RCAReference]
+
+
+class KnowledgeContext(TypedDict):
+    status: Literal["disabled", "found", "no_results", "failed"]
+    fragments: list[KnowledgeChunk]
+
+
 class IncidentState(TypedDict):
     report: str
     affected_service: Service
     evidence: list[Evidence]
     diagnosis: Diagnosis | None
     fallback_summary: NotRequired[FallbackSummary]
+    knowledge_context: NotRequired[KnowledgeContext]
+    closure: NotRequired[IncidentClosure]
+    rca_markdown: NotRequired[str]
+    rca_approval: NotRequired[RCAApproval]
     github_correlation: NotRequired[GitHubCorrelation]
     status: ExecutionStatus
 
@@ -105,6 +129,28 @@ def route_after_triage(
 
 def mark_needs_context(state: IncidentState) -> dict:
     return {"status": "needs_context"}
+
+def retrieve_knowledge(state: IncidentState, *, enabled: bool) -> dict:
+    context: KnowledgeContext = {"status": "disabled", "fragments": []}
+    if enabled:
+        from xentinelops_rag import KnowledgeLookupError, lookup
+
+        query = f"{state['report']}\nAffected service: {state['affected_service']}"
+        try:
+            matches = lookup(query)
+        except KnowledgeLookupError:
+            context["status"] = "failed"
+        else:
+            context["status"] = "found" if matches else "no_results"
+            context["fragments"] = [
+                {"text": match["content"], "title": match["title"], "path": match["path"],
+                 "section": match["section"], "score": match["cosine_similarity"],
+                 "source_type": match["source_type"],
+                 **({"rca": match["rca"]} if match["source_type"] == "rca" else {})}
+                for match in matches[:3]
+            ]
+    return {"knowledge_context": context}
+
 
 def collect_evidence(
     state: IncidentState, *, a2a_client: DeploymentHealthClient | None = None
@@ -257,6 +303,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     fallback = DeploymentHealthFallback(db_path) if mode == "a2a" and fallback_flag == "true" else None
     workflow = StateGraph(IncidentState)
     workflow.add_node("triage", triage)
+    workflow.add_node("retrieve_knowledge", partial(
+        retrieve_knowledge, enabled=os.environ.get("XENTINELOPS_ENABLE_KNOWLEDGE") == "true"
+    ))
     workflow.add_node("collect_evidence", partial(collect_evidence, a2a_client=a2a_client))
     workflow.add_node("diagnosis", diagnose)
     workflow.add_node("diagnose_verified", diagnose_verified)
@@ -268,8 +317,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     workflow.add_conditional_edges(
         "triage",
         route_after_triage,
-        {"collect_evidence": "collect_evidence", "needs_context": "needs_context"},
+        {"collect_evidence": "retrieve_knowledge", "needs_context": "needs_context"},
     )
+    workflow.add_edge("retrieve_knowledge", "collect_evidence")
     workflow.add_conditional_edges(
         "collect_evidence",
         partial(route_after_evidence, fallback_enabled=fallback is not None),
@@ -396,3 +446,56 @@ def resume_incident(incident_id: UUID) -> IncidentResponse:
             app.state.graph.invoke(None, thread_config(incident_id), durability="sync")
             return incident_response(incident_id)
         return incident
+
+
+@app.post("/incidents/{incident_id}/close")
+def close_incident(incident_id: UUID, body: ClosureRequest) -> IncidentResponse:
+    closure = closure_record(body)
+    with app.state.execution_lock:
+        incident = incident_response(incident_id)
+        if "closure" in incident:
+            if incident["closure"] != closure:
+                raise HTTPException(status_code=409, detail="Incident is already closed with different details")
+            return incident
+        if incident["pending_nodes"]:
+            raise HTTPException(status_code=409, detail="Finish the pending investigation before closing")
+        config = thread_config(incident_id)
+        created_at = incident_opened_at(config)
+        markdown = draft_rca(incident_id, created_at, incident, closure)
+        app.state.graph.update_state(config, {"closure": closure, "rca_markdown": markdown})
+        return incident_response(incident_id)
+
+
+def incident_opened_at(config: RunnableConfig) -> str:
+    return min(
+        snapshot.created_at for snapshot in app.state.graph.get_state_history(config)
+        if snapshot.created_at is not None
+    )
+
+
+@app.post("/incidents/{incident_id}/rca/approve")
+def approve_rca(incident_id: UUID) -> IncidentResponse:
+    with app.state.execution_lock:
+        incident = incident_response(incident_id)
+        if "closure" not in incident or "rca_markdown" not in incident:
+            raise HTTPException(status_code=409, detail="Close the incident before approving its RCA")
+        approval = incident.get("rca_approval")
+        if approval is None:
+            config = thread_config(incident_id)
+            closure = incident["closure"]
+            approval = {
+                "incident_id": str(incident_id),
+                "incident_date": incident_opened_at(config),
+                "resolved_at": closure["resolved_at"],
+                "approved_at": datetime.now(timezone.utc).isoformat(),
+                "laboratory": closure["laboratory"],
+                "simulated_evidence": any(item["simulated"] for item in incident["evidence"]),
+                "action": closure["action"],
+                "path": (RCA_DIR / f"{incident_id}.md").as_posix(),
+            }
+            app.state.graph.update_state(config, {"rca_approval": approval})
+        try:
+            export_approved_rca(approval, incident["rca_markdown"])
+        except OSError as exc:
+            raise HTTPException(status_code=503, detail="RCA approved. Retry export when storage is available.") from exc
+        return incident_response(incident_id)
