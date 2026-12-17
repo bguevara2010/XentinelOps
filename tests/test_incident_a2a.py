@@ -1,6 +1,5 @@
 import json
 import os
-from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -8,6 +7,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from tests.fixtures.incident_mocks import REPORT, TEXT_ONLY, a2a_stream, a2a_tool_parts
 from xentinelops_incidents import app
 
 
@@ -29,15 +29,12 @@ class IncidentA2ATest(unittest.TestCase):
             payload = json.loads(request.data)
             self.assertEqual(payload["method"], "message/stream")
             self.assertIn("inventory en xentinelops-demo", payload["params"]["message"]["parts"][0]["text"])
-            event = {"id": payload["id"], "result": {
-                "taskId": "task", "status": {"message": {"role": "agent", "parts": parts}},
-            }}
-            return BytesIO(f"data: {json.dumps(event)}\n\n".encode())
+            return a2a_stream(request, parts)
 
         with TestClient(app) as api, patch("xentinelops_a2a.urlopen", side_effect=mock_stream), patch(
             "xentinelops_incidents.MockProvider"
         ) as mock:
-            response = api.post("/incidents", json={"report": "orders devuelve HTTP 502"})
+            response = api.post("/incidents", json={"report": REPORT})
             mock.assert_not_called()
         self.assertEqual(response.status_code, 201, response.text)
         incident = response.json()
@@ -48,7 +45,7 @@ class IncidentA2ATest(unittest.TestCase):
         return incident
 
     def test_text_without_tool_call(self):
-        incident = self.submit_with_events([{"kind": "text", "text": "Inventory supposedly has 42 replicas."}])
+        incident = self.submit_with_events(TEXT_ONLY)
         self.assertEqual(incident["status"], "investigation_incomplete")
         self.assertIsNone(incident["diagnosis"])
         self.assertEqual(incident["evidence"][0], {
@@ -61,15 +58,8 @@ class IncidentA2ATest(unittest.TestCase):
         })
 
     def test_response_must_match_call_id(self):
-        target = {"namespace": "xentinelops-demo", "deployment": "inventory"}
-        call = {"kind": "data", "metadata": {"adk_type": "function_call"},
-                "data": {"name": "get_deployment_health", "id": "call-1", "args": target}}
-        reply = {"kind": "data", "metadata": {"adk_type": "function_response"}, "data": {
-            "name": "get_deployment_health",
-            "id": "call-2",
-            "response": {"output": {**target, "desired_replicas": 1,
-                                    "ready_replicas": 1, "available_replicas": 1}},
-        }}
+        call, reply = a2a_tool_parts(1)
+        reply["data"]["id"] = "call-2"
         self.assertEqual(self.submit_with_events([call, reply])["evidence"][0]["reason"], "missing_tool_result")
         reply["data"]["id"] = "call-1"
         reply["data"]["response"]["output"]["ready_replicas"] = True
@@ -112,7 +102,7 @@ class IncidentA2ATest(unittest.TestCase):
         }):
             os.environ.pop("XENTINELOPS_EVIDENCE_MODE", None)
             with TestClient(app) as client, patch("xentinelops_a2a.urlopen") as transport:
-                incident = client.post("/incidents", json={"report": "orders devuelve HTTP 502"}).json()
+                incident = client.post("/incidents", json={"report": REPORT}).json()
                 transport.assert_not_called()
             with TestClient(app) as restarted_api:
                 self.assertEqual(restarted_api.get(f"/incidents/{incident['incident_id']}").json(), incident)

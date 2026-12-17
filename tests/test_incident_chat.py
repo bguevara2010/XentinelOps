@@ -48,7 +48,15 @@ class IncidentChatTest(unittest.TestCase):
                     denied = api.post(path, headers=headers, json={"question": "Escala inventory a 5 réplicas"})
                     self.assertEqual(denied.status_code, 403)
                     provider.assert_called_once()
-                self.assertEqual(api.get(f"/incidents/{original['incident_id']}").json(), original)
+                detail = api.get(f"/incidents/{original['incident_id']}").json()
+                usage = detail.pop("model_usage")
+                self.assertEqual(len(usage["calls"]), 1)
+                call = usage["calls"][0]
+                self.assertTrue(call["simulated"])
+                self.assertEqual(call["provider"], "mock")
+                self.assertIsNone(usage["measured_total_tokens"])
+                self.assertEqual(usage["incomplete_usage_call_ids"], [call["call_id"]])
+                self.assertEqual(detail, {key: value for key, value in original.items() if key != "model_usage"})
             with closing(sqlite3.connect(db)) as connection:
                 rows = connection.execute("""
                     SELECT action, incident_id, outcome, identity FROM incident_authorization_audit ORDER BY id

@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import BaseModel, StringConstraints
 from typing_extensions import NotRequired, TypedDict
 
@@ -28,21 +29,26 @@ from xentinelops_a2a import (
     UnverifiedEvidence,
     VerifiedEvidence,
 )
+from xentinelops_a2a_breaker import A2ACircuitBreaker, CIRCUIT_OPEN, TRANSPORT_FAILURES
 from xentinelops_approval_auth import ApprovalAuthorization, Identity
 from xentinelops_alertmanager import AlertOccurrences, AlertResult, WebhookPayload, WebhookResult
 from xentinelops_fallback import DeploymentHealthFallback, FallbackSummary
 from xentinelops_github import GitHubCorrelation, GitHubHistory
 from xentinelops_github_publish import GitHubPublisher, PublicationUnavailable
+from xentinelops_inference_cost import DEFAULT_PRICES, load_tariffs
 from xentinelops_incident_chat import WRITE_REQUEST, answer_question
 from xentinelops_infrastructure import (
     REQUEST, PreviewUnavailable, Proposal, Proposals, ReplicaTarget, ReviewConflict, build_proposal,
 )
 from xentinelops_llm import DEFAULT_MODEL, DEFAULT_URL, MockProvider, OllamaProvider
+from xentinelops_model_usage import IncidentModelUsage, ModelUsage
 from xentinelops_opa import IncidentPolicy, OPAUnavailable
 from xentinelops_rca import (
     RCA_DIR, ClosureRequest, IncidentClosure, RCAApproval, RCAReference,
     closure_record, draft_rca, export_approved_rca,
 )
+
+from xentinelops_telemetry import IncidentTelemetry
 
 Service = Literal["orders", "inventory", "unknown"]
 ExecutionStatus = Literal[
@@ -114,6 +120,7 @@ class IncidentState(TypedDict):
 class IncidentResponse(IncidentState):
     incident_id: str
     pending_nodes: list[str]
+    model_usage: IncidentModelUsage
 
 
 class IncidentRequest(BaseModel):
@@ -162,15 +169,17 @@ def retrieve_knowledge(state: IncidentState, *, enabled: bool) -> dict:
 
 
 def collect_evidence(
-    state: IncidentState, *, a2a_client: DeploymentHealthClient | None = None
+    state: IncidentState, *, a2a_client: A2ACircuitBreaker | None = None
 ) -> dict:
     service = state["affected_service"]
     if a2a_client is not None:
         deployment = "inventory" if service == "orders" and re.search(r"\b502\b", state["report"]) else service
-        return {
-            "evidence": [a2a_client.fetch(deployment)],
-            "status": "evidence_collected",
-        }
+        with app.state.telemetry.span("evidence.a2a") as span:
+            evidence = a2a_client.fetch(deployment)
+            span.set_attribute("result", "verified" if evidence["verified"] else "unverified")
+            if not evidence["verified"]:
+                span.set_attribute("reason", evidence["reason"])
+        return {"evidence": [evidence], "status": "evidence_collected"}
     fixtures = {
         "orders": ("orders-upstream", "An example orders request returned HTTP 502 while querying inventory."),
         "inventory": ("inventory-replicas", "Example inventory replica counts are 1 desired and 0 available."),
@@ -200,7 +209,7 @@ def fallback_trigger(state: IncidentState) -> UnverifiedEvidence | None:
     return next((
         item for item in state["evidence"]
         if not item["simulated"] and not item["verified"]
-        and item["reason"] in ("a2a_connection_error", "a2a_timeout")
+        and (item["reason"] in TRANSPORT_FAILURES or item["reason"] == CIRCUIT_OPEN)
     ), None)
 
 
@@ -301,16 +310,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     mode = os.environ.get("XENTINELOPS_EVIDENCE_MODE", "simulated")
     if mode not in ("simulated", "a2a"):
         raise ValueError("XENTINELOPS_EVIDENCE_MODE must be simulated or a2a")
+    app.state.telemetry = IncidentTelemetry()
     a2a_client = None
     if mode == "a2a":
         timeout = float(os.environ.get("XENTINELOPS_A2A_TIMEOUT", "120"))
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("XENTINELOPS_A2A_TIMEOUT must be positive and finite")
-        a2a_client = DeploymentHealthClient(os.environ.get("XENTINELOPS_A2A_URL", DEFAULT_AGENT_URL), timeout)
+        client = DeploymentHealthClient(os.environ.get("XENTINELOPS_A2A_URL", DEFAULT_AGENT_URL), timeout)
+        a2a_client = A2ACircuitBreaker(
+            client.fetch,
+            int(os.environ.get("XENTINELOPS_A2A_FAILURE_THRESHOLD", "3")),
+            float(os.environ.get("XENTINELOPS_A2A_CIRCUIT_COOLDOWN", "30")),
+            app.state.telemetry,
+        )
     fallback_flag = os.environ.get("XENTINELOPS_ENABLE_FALLBACK", "false")
     if fallback_flag not in ("true", "false"):
         raise ValueError("XENTINELOPS_ENABLE_FALLBACK must be true or false")
-    fallback = DeploymentHealthFallback(db_path) if mode == "a2a" and fallback_flag == "true" else None
+    app.state.model_usage = ModelUsage(
+        db_path, int(os.environ.get("XENTINELOPS_INCIDENT_OUTPUT_TOKEN_BUDGET", "256")), app.state.telemetry,
+        load_tariffs(Path(os.environ.get("XENTINELOPS_PRICING_FILE", DEFAULT_PRICES))),
+    )
+    app.state.telemetry.registry.register(app.state.model_usage)
+    fallback = (
+        DeploymentHealthFallback(db_path, app.state.model_usage)
+        if mode == "a2a" and fallback_flag == "true" else None
+    )
     workflow = StateGraph(IncidentState)
     workflow.add_node("triage", triage)
     workflow.add_node("retrieve_knowledge", partial(
@@ -354,13 +378,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             os.environ.get("XENTINELOPS_OPA_URL", "http://127.0.0.1:18181")
         )
         chat_mode = os.environ.get("XENTINELOPS_CONSOLE_CHAT_PROVIDER", "mock")
+        app.state.console_chat_provider_name = chat_mode
+        app.state.console_chat_max_output_tokens = 16 if chat_mode == "ollama" else 0
         if chat_mode == "mock":
+            app.state.console_chat_model = "mock"
             app.state.console_chat_provider = MockProvider()
         elif chat_mode == "ollama":
+            app.state.console_chat_model = os.environ.get("XENTINELOPS_CONSOLE_CHAT_MODEL", DEFAULT_MODEL)
             app.state.console_chat_provider = OllamaProvider(
                 base_url=os.environ.get("XENTINELOPS_OLLAMA_URL", DEFAULT_URL),
-                model=os.environ.get("XENTINELOPS_CONSOLE_CHAT_MODEL", DEFAULT_MODEL),
-                max_output_tokens=16,
+                model=app.state.console_chat_model,
+                max_output_tokens=app.state.console_chat_max_output_tokens,
             )
         else:
             raise ValueError("XENTINELOPS_CONSOLE_CHAT_PROVIDER must be mock or ollama")
@@ -382,10 +410,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.slack_notifications = SlackNotifications(checkpointer.conn, channel_id, token)
         app.state.graph = workflow.compile(checkpointer=checkpointer)
         app.state.execution_lock = Lock()
-        yield
+        with app.state.telemetry.tracing(os.environ.get("XENTINELOPS_OTLP_TRACES_ENDPOINT")):
+            yield
 
 
 app = FastAPI(title="XentinelOps Incident Orchestration", lifespan=lifespan)
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics() -> Response:
+    return Response(generate_latest(app.state.telemetry.registry), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
 
 def thread_config(incident_id: UUID) -> RunnableConfig:
@@ -400,6 +434,7 @@ def incident_response(incident_id: UUID) -> IncidentResponse:
         **snapshot.values,
         "incident_id": str(incident_id),
         "pending_nodes": list(snapshot.next),
+        "model_usage": app.state.model_usage.for_incident(str(incident_id)),
     }
 
 
@@ -413,15 +448,18 @@ def start_incident(
         "diagnosis": None,
         "status": "submitted",
     }
-    app.state.graph.invoke(
-        state,
-        thread_config(incident_id),
-        interrupt_before=(
-            ["diagnosis", "diagnose_verified", "finish_fallback"] if pause_before_diagnosis else None
-        ),
-        durability="sync",
-    )
-    return incident_response(incident_id)
+    with app.state.telemetry.span("incident.investigation", **{"incident.id": str(incident_id)}) as span:
+        app.state.graph.invoke(
+            state,
+            thread_config(incident_id),
+            interrupt_before=(
+                ["diagnosis", "diagnose_verified", "finish_fallback"] if pause_before_diagnosis else None
+            ),
+            durability="sync",
+        )
+        result = incident_response(incident_id)
+        span.set_attribute("result", result["status"])
+        return result
 
 
 @app.post("/incidents", status_code=201)
@@ -441,7 +479,7 @@ def ingest_alertmanager(payload: WebhookPayload) -> WebhookResult:
                 config = thread_config(incident_id)
                 snapshot = app.state.graph.get_state(config)
                 if snapshot.next:
-                    app.state.graph.invoke(None, config, durability="sync")
+                    resume_investigation(incident_id)
                 elif not snapshot.values:
                     start_incident(incident_id, report)
                 if app.state.github_history is not None and "github_correlation" not in snapshot.values:
@@ -464,13 +502,20 @@ def get_incident(incident_id: UUID) -> IncidentResponse:
         return incident_response(incident_id)
 
 
+def resume_investigation(incident_id: UUID) -> IncidentResponse:
+    with app.state.telemetry.span("incident.resume", **{"incident.id": str(incident_id)}) as span:
+        app.state.graph.invoke(None, thread_config(incident_id), durability="sync")
+        result = incident_response(incident_id)
+        span.set_attribute("result", result["status"])
+        return result
+
+
 @app.post("/incidents/{incident_id}/resume")
 def resume_incident(incident_id: UUID) -> IncidentResponse:
     with app.state.execution_lock:
         incident = incident_response(incident_id)
         if incident["pending_nodes"]:
-            app.state.graph.invoke(None, thread_config(incident_id), durability="sync")
-            return incident_response(incident_id)
+            return resume_investigation(incident_id)
         return incident
 
 
@@ -624,7 +669,14 @@ def ask_incident(
         authorize_incident(incident_id, authorization, action)
         incident = incident_response(incident_id)
     response.headers["Cache-Control"] = "no-store"
-    return answer_question(body.question, incident, app.state.console_chat_provider)
+    chat = partial(
+        app.state.model_usage.chat, str(incident_id), app.state.console_chat_provider_name,
+        app.state.console_chat_model, app.state.console_chat_max_output_tokens, app.state.console_chat_provider,
+    )
+    with app.state.telemetry.span("incident.chat", **{"incident.id": str(incident_id)}) as span:
+        answer = answer_question(body.question, incident, chat)
+        span.set_attribute("result", answer["status"])
+    return {**answer, "model_usage": app.state.model_usage.for_incident(str(incident_id))}
 
 
 class InfrastructureRequest(BaseModel):

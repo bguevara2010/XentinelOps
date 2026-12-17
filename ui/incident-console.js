@@ -57,11 +57,60 @@ async function api(path, method = "GET", payload) {
     return response.json();
 }
 
+function renderModelUsage(usage) {
+    const measured = usage.measured_total_tokens;
+    element("model-token-total").textContent = measured === null
+        ? "Measured tokens unavailable."
+        : `Measured tokens: ${measured} · Input: ${usage.measured_input_tokens ?? "unavailable"} · Output: ${usage.measured_output_tokens ?? "unavailable"}`;
+    const budget = usage.output_budget;
+    element("model-output-budget").textContent =
+        `Output-token budget: ${budget.limit} · Confirmed: ${budget.confirmed} · Reserved: ${budget.reserved} · Remaining: ${budget.remaining}`;
+    const cost = usage.inference_cost;
+    const costText = cost.status === "complete" ? `$${cost.total_usd}`
+        : cost.status === "incomplete" ? "Incomplete" : "Not applicable";
+    element("model-estimated-cost").textContent = [
+        `Estimated inference cost (USD): ${costText}`,
+        ...(cost.status !== "not_applicable" ? [
+            `Input: ${cost.input_usd === null ? "unavailable" : `$${cost.input_usd}`}`,
+            `Output: ${cost.output_usd === null ? "unavailable" : `$${cost.output_usd}`}`,
+        ] : []),
+    ].join(" · ");
+    element("model-tariffs").replaceChildren(...cost.calls.flatMap(({tariff, reason}) => {
+        if (tariff) {
+            return [text("li", `${tariff.provider} / ${tariff.model} / ${tariff.region}: `
+                + `$${tariff.input_usd_per_million} input and $${tariff.output_usd_per_million} output per million tokens `
+                + `· Effective ${tariff.effective_from} · ${tariff.source}`
+                + (reason === "missing_tokens" ? " · Token usage incomplete" : ""))];
+        }
+        return reason === "missing_tariff" ? [text("li", "Tariff unavailable for a model call.")] : [];
+    }));
+    element("model-calls").replaceChildren(...usage.calls.map((call) => text("li", [
+        call.operation === "incident_chat" ? "Investigation chat" : "Fallback summary",
+        `${call.provider} / ${call.model}${call.simulated ? " (simulated)" : ""}`,
+        call.outcome,
+        ...(call.provider === "ollama" ? ["Local inference · API cost not applicable"] : []),
+        `Input: ${call.input_tokens ?? "unavailable"}`,
+        `Output: ${call.output_tokens ?? "unavailable"}`,
+        call.latency_ms === null ? "Latency unavailable" : `${call.latency_ms.toFixed(2)} ms`,
+    ].join(" · "))));
+}
+
 function render(data) {
     const item = data.incident;
     element("report").textContent = item.report;
     element("investigation").textContent = `Investigation status: ${item.status} · Service: ${item.affected_service}`;
     element("evidence").textContent = JSON.stringify(item.evidence, null, 2);
+    renderModelUsage(item.model_usage);
+    const fallbackStatus = item.fallback_summary?.status;
+    const fallbackMessages = {
+        mcp_failed: "Direct MCP did not provide verified evidence. The summary model was not called.",
+        failed: "The fallback summary is unavailable. The verified diagnosis is shown below.",
+        budget_exhausted: item.fallback_summary?.budget_reason,
+    };
+    const fallbackFeedback = element("fallback-summary-feedback");
+    const message = fallbackMessages[fallbackStatus];
+    fallbackFeedback.textContent = message ?? "";
+    fallbackFeedback.hidden = !message;
     element("diagnosis").textContent = item.diagnosis ? JSON.stringify(item.diagnosis, null, 2) : "No diagnosis recorded.";
     const references = document.createDocumentFragment();
     for (const reference of item.knowledge_context?.fragments ?? []) {
@@ -161,6 +210,7 @@ element("ask").addEventListener("submit", async (event) => {
         const result = await api(`/console/incidents/${incidentId}/ask`, "POST", {question});
         if (openedId !== incidentId) return;
         element("chat-answer").textContent = result.answer;
+        renderModelUsage(result.model_usage);
         element("chat-sources").replaceChildren(...result.sources.map(
             (source) => text("li", `Source: ${source.label}`)
         ));
