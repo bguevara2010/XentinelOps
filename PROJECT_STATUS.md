@@ -122,3 +122,16 @@ See the [Phase 08 guide](docs/phase-08.md) for the access checks, gateway eviden
 | Review checks | All 46 tests, `make check`, and the staged whitespace check passed. |
 
 See the [Phase 09 guide](docs/phase-09.md) for the request and approval records, synchronized revisions, and observation times.
+
+## Phase 10 · Verification complete
+
+| Check | Result |
+| --- | --- |
+| Durable model usage | SQLite records the Bedrock fallback and Ollama console-chat attempts, reported tokens, latency, and outcomes. Unknown counts remain null and reopening an incident does not invoke a model. |
+| Output-token budget | Ollama and Bedrock share an output-token budget per incident. Atomic reservations prevent concurrent overspending, and unconfirmed usage keeps its reservation. The Bedrock fallback retains one attempt per incident. |
+| Resilience | The local A2A breaker skips calls during the cooldown and permits one recovery probe per process. Direct MCP can provide verified evidence when fallback is enabled. The evaluation matrix covers verified evidence, A2A and MCP failures, summary failures, simulation, and budget blocks. |
+| Observability | Prometheus records attempts, outcomes, reported tokens, latency, budget blocks, breaker activity, and estimated Bedrock cost for the active SQLite database. Jaeger captured a single trace across A2A, direct MCP, and inference. |
+| Estimated cost dashboard | Grafana rendered the four top cards in XentinelOps LLMOps. The tariff-linked SQLite copy showed USD 0.000013055 for the recorded Nova Micro call, with zero incomplete-cost calls and no new inference during verification. |
+| Review checks | The eight evaluation cases, all 61 tests, and `make check` passed. |
+
+See the [Phase 10 guide](docs/phase-10.md) for the evidence, the active database cost calculation, and the instructions to open the dashboard.

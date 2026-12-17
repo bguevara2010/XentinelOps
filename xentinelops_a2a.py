@@ -156,11 +156,15 @@ class DeploymentHealthClient:
             reason = str(exc)
         except (HTTPException, OSError, ValueError, TypeError, AttributeError):
             reason = "invalid_a2a_stream"
-        return {
-            "simulated": False,
-            "verified": False,
-            "source": "kagent_a2a",
-            "namespace": NAMESPACE,
-            "deployment": deployment,
-            "reason": reason,
-        }
+        return unverified_evidence(deployment, reason)
+
+
+def unverified_evidence(deployment: str, reason: str) -> UnverifiedEvidence:
+    return {
+        "simulated": False,
+        "verified": False,
+        "source": "kagent_a2a",
+        "namespace": NAMESPACE,
+        "deployment": deployment,
+        "reason": reason,
+    }

@@ -1,0 +1,11 @@
+[
+  {
+    "provider": "bedrock",
+    "model": "amazon.nova-micro-v1:0",
+    "region": "us-east-1",
+    "effective_from": "2026-12-01",
+    "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/20261211204013/us-east-1/index.json",
+    "input_usd_per_million": "0.035",
+    "output_usd_per_million": "0.14"
+  }
+]

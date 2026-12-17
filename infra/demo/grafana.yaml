@@ -319,6 +319,473 @@ data:
         }
       ]
     }
+  llmops.json: |
+    {
+      "uid": "xentinelops-llmops",
+      "title": "XentinelOps LLMOps",
+      "schemaVersion": 39,
+      "version": 2,
+      "editable": false,
+      "refresh": "10s",
+      "time": {
+        "from": "now-30m",
+        "to": "now"
+      },
+      "panels": [
+        {
+          "id": 101,
+          "title": "Estimated Bedrock spend",
+          "type": "stat",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "description": "Cumulative estimate for the active SQLite database. Missing prices or usage make this estimate partial.",
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 0,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 9
+            },
+            "overrides": []
+          },
+          "options": {
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "sum(xentinelops_estimated_inference_spend_usd{job=\"xentinelops-incidents\"})",
+              "instant": true,
+              "range": false
+            }
+          ]
+        },
+        {
+          "id": 102,
+          "title": "Input cost",
+          "type": "stat",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "description": "Cumulative estimate for the active SQLite database. Missing prices or usage make this estimate partial.",
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 6,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 9
+            },
+            "overrides": []
+          },
+          "options": {
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "sum(xentinelops_estimated_inference_spend_usd{job=\"xentinelops-incidents\",direction=\"input\"})",
+              "instant": true,
+              "range": false
+            }
+          ]
+        },
+        {
+          "id": 103,
+          "title": "Output cost",
+          "type": "stat",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "description": "Cumulative estimate for the active SQLite database. Missing prices or usage make this estimate partial.",
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 12,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 9
+            },
+            "overrides": []
+          },
+          "options": {
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "sum(xentinelops_estimated_inference_spend_usd{job=\"xentinelops-incidents\",direction=\"output\"})",
+              "instant": true,
+              "range": false
+            }
+          ]
+        },
+        {
+          "id": 104,
+          "title": "Calls with incomplete cost",
+          "type": "stat",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "description": "Cumulative estimate for the active SQLite database. Missing prices or usage make this estimate partial.",
+          "gridPos": {
+            "h": 4,
+            "w": 6,
+            "x": 18,
+            "y": 0
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "decimals": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "graphMode": "none",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            }
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "sum(xentinelops_inference_spend_incomplete_calls{job=\"xentinelops-incidents\"})",
+              "instant": true,
+              "range": false
+            }
+          ]
+        },
+        {
+          "id": 1,
+          "title": "Input tokens",
+          "description": "Reported input tokens over a rolling five-minute window.",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "sum by (operation, provider) (increase(xentinelops_inference_input_tokens_total{job=\"xentinelops-incidents\"}[5m]))",
+              "legendFormat": "{{operation}} / {{provider}}",
+              "range": true
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "title": "Output tokens",
+          "description": "Reported output tokens over a rolling five-minute window.",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "sum by (operation, provider) (increase(xentinelops_inference_output_tokens_total{job=\"xentinelops-incidents\"}[5m]))",
+              "legendFormat": "{{operation}} / {{provider}}",
+              "range": true
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "title": "Inference results",
+          "description": "Completed inference calls by result over five minutes.",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 12
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "sum by (operation, provider, result) (increase(xentinelops_inference_results_total{job=\"xentinelops-incidents\"}[5m]))",
+              "legendFormat": "{{operation}} / {{provider}} / {{result}}",
+              "range": true
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "title": "Mean provider latency",
+          "description": "Mean reported latency over five minutes.",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 12
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "ms",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "1000 * sum by (operation, provider, result) (rate(xentinelops_inference_provider_duration_seconds_sum{job=\"xentinelops-incidents\"}[5m])) / sum by (operation, provider, result) (rate(xentinelops_inference_provider_duration_seconds_count{job=\"xentinelops-incidents\"}[5m]))",
+              "legendFormat": "{{operation}} / {{provider}} / {{result}}",
+              "range": true
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "title": "Budget blocks",
+          "description": "Requests blocked before inference over five minutes.",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 20
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "sum by (operation, provider) (increase(xentinelops_inference_budget_blocks_total{job=\"xentinelops-incidents\"}[5m]))",
+              "legendFormat": "{{operation}} / {{provider}}",
+              "range": true
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "title": "Unknown token usage",
+          "description": "Calls for which token usage was not reported, by direction.",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 20
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "sum by (operation, provider, result, direction) (increase(xentinelops_inference_unknown_usage_total{job=\"xentinelops-incidents\"}[5m]))",
+              "legendFormat": "{{operation}} / {{provider}} / {{result}} / {{direction}}",
+              "range": true
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "title": "A2A circuit transitions",
+          "description": "Circuit state changes over five minutes.",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 28
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "sum by (from_state, to_state) (increase(xentinelops_a2a_circuit_transitions_total{job=\"xentinelops-incidents\"}[5m]))",
+              "legendFormat": "{{from_state}} → {{to_state}}",
+              "range": true
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "title": "A2A calls skipped",
+          "description": "A2A calls skipped by the circuit breaker over five minutes.",
+          "type": "timeseries",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 28
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "xentinelops-prometheus"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0
+            },
+            "overrides": []
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "xentinelops-prometheus"
+              },
+              "expr": "sum by (state) (increase(xentinelops_a2a_circuit_skipped_total{job=\"xentinelops-incidents\"}[5m]))",
+              "legendFormat": "{{state}}",
+              "range": true
+            }
+          ]
+        }
+      ]
+    }
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -380,6 +847,8 @@ spec:
                 path: dashboards/provider.yaml
               - key: http.json
                 path: dashboard-files/http.json
+              - key: llmops.json
+                path: dashboard-files/llmops.json
         - name: data
           emptyDir: {}
 ---

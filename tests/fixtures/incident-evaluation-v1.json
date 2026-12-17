@@ -1,0 +1,308 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "inventory-healthy",
+      "fixture": "healthy",
+      "output_token_budget": 256,
+      "expected": {
+        "status": "completed",
+        "finding": "desired_availability_met",
+        "diagnosis_source": "kagent_a2a",
+        "diagnosis_model": null,
+        "evidence": [
+          {
+            "source": "kagent_a2a",
+            "verified": true,
+            "simulated": false,
+            "reason": null,
+            "available_replicas": 1
+          }
+        ],
+        "fallback_status": null,
+        "provider_calls": {
+          "bedrock": 0,
+          "mock": 0
+        },
+        "mcp_calls": 0,
+        "fallback_error": null,
+        "diagnosis_matches_verified_evidence": true,
+        "measured_total_tokens": null,
+        "calls_usage": [],
+        "get_matches_post": true,
+        "fallback_usage": null
+      }
+    },
+    {
+      "id": "inventory-unavailable",
+      "fixture": "unavailable",
+      "output_token_budget": 256,
+      "expected": {
+        "status": "completed",
+        "finding": "no_available_replicas",
+        "diagnosis_source": "kagent_a2a",
+        "diagnosis_model": null,
+        "evidence": [
+          {
+            "source": "kagent_a2a",
+            "verified": true,
+            "simulated": false,
+            "reason": null,
+            "available_replicas": 0
+          }
+        ],
+        "fallback_status": null,
+        "provider_calls": {
+          "bedrock": 0,
+          "mock": 0
+        },
+        "mcp_calls": 0,
+        "fallback_error": null,
+        "diagnosis_matches_verified_evidence": true,
+        "measured_total_tokens": null,
+        "calls_usage": [],
+        "get_matches_post": true,
+        "fallback_usage": null
+      }
+    },
+    {
+      "id": "a2a-text-only",
+      "fixture": "text_only",
+      "output_token_budget": 256,
+      "expected": {
+        "status": "investigation_incomplete",
+        "finding": null,
+        "diagnosis_source": null,
+        "diagnosis_model": null,
+        "evidence": [
+          {
+            "source": "kagent_a2a",
+            "verified": false,
+            "simulated": false,
+            "reason": "missing_expected_tool_call",
+            "available_replicas": null
+          }
+        ],
+        "fallback_status": null,
+        "provider_calls": {
+          "bedrock": 0,
+          "mock": 0
+        },
+        "mcp_calls": 0,
+        "fallback_error": null,
+        "diagnosis_matches_verified_evidence": null,
+        "measured_total_tokens": null,
+        "calls_usage": [],
+        "get_matches_post": true,
+        "fallback_usage": null
+      }
+    },
+    {
+      "id": "simulated-incident",
+      "fixture": "simulated",
+      "output_token_budget": 256,
+      "expected": {
+        "status": "completed",
+        "finding": null,
+        "diagnosis_source": null,
+        "diagnosis_model": "mock",
+        "evidence": [
+          {
+            "source": "orders-upstream",
+            "verified": false,
+            "simulated": true,
+            "reason": null,
+            "available_replicas": null
+          }
+        ],
+        "fallback_status": null,
+        "provider_calls": {
+          "bedrock": 0,
+          "mock": 1
+        },
+        "mcp_calls": 0,
+        "fallback_error": null,
+        "diagnosis_matches_verified_evidence": null,
+        "measured_total_tokens": null,
+        "calls_usage": [],
+        "get_matches_post": true,
+        "fallback_usage": null
+      }
+    },
+    {
+      "id": "fallback-after-timeout",
+      "fixture": "fallback",
+      "output_token_budget": 256,
+      "expected": {
+        "status": "completed",
+        "finding": "no_available_replicas",
+        "diagnosis_source": "direct_mcp",
+        "diagnosis_model": null,
+        "evidence": [
+          {
+            "source": "kagent_a2a",
+            "verified": false,
+            "simulated": false,
+            "reason": "a2a_timeout",
+            "available_replicas": null
+          },
+          {
+            "source": "direct_mcp",
+            "verified": true,
+            "simulated": false,
+            "reason": null,
+            "available_replicas": 0
+          }
+        ],
+        "fallback_status": "completed",
+        "provider_calls": {
+          "bedrock": 1,
+          "mock": 0
+        },
+        "mcp_calls": 1,
+        "fallback_error": null,
+        "diagnosis_matches_verified_evidence": true,
+        "measured_total_tokens": 18,
+        "calls_usage": [
+          {
+            "outcome": "succeeded",
+            "input_tokens": 12,
+            "output_tokens": 6,
+            "reserved_output_tokens": 0
+          }
+        ],
+        "get_matches_post": true,
+        "fallback_usage": {
+          "input_tokens": 12,
+          "output_tokens": 6
+        }
+      }
+    },
+    {
+      "id": "fallback-budget-exhausted",
+      "fixture": "fallback",
+      "output_token_budget": 18,
+      "expected": {
+        "status": "completed",
+        "finding": "no_available_replicas",
+        "diagnosis_source": "direct_mcp",
+        "diagnosis_model": null,
+        "evidence": [
+          {
+            "source": "kagent_a2a",
+            "verified": false,
+            "simulated": false,
+            "reason": "a2a_timeout",
+            "available_replicas": null
+          },
+          {
+            "source": "direct_mcp",
+            "verified": true,
+            "simulated": false,
+            "reason": null,
+            "available_replicas": 0
+          }
+        ],
+        "fallback_status": "budget_exhausted",
+        "provider_calls": {
+          "bedrock": 0,
+          "mock": 0
+        },
+        "mcp_calls": 1,
+        "fallback_error": "budget_exhausted",
+        "diagnosis_matches_verified_evidence": true,
+        "measured_total_tokens": null,
+        "calls_usage": [],
+        "get_matches_post": true,
+        "fallback_usage": {
+          "input_tokens": null,
+          "output_tokens": null
+        }
+      }
+    },
+    {
+      "id": "fallback-mcp-timeout",
+      "fixture": "mcp_timeout",
+      "output_token_budget": 256,
+      "expected": {
+        "status": "investigation_incomplete",
+        "finding": null,
+        "diagnosis_source": null,
+        "diagnosis_model": null,
+        "evidence": [
+          {
+            "source": "kagent_a2a",
+            "verified": false,
+            "simulated": false,
+            "reason": "a2a_timeout",
+            "available_replicas": null
+          }
+        ],
+        "fallback_status": "mcp_failed",
+        "provider_calls": {
+          "bedrock": 0,
+          "mock": 0
+        },
+        "mcp_calls": 1,
+        "fallback_error": "mcp_timeout",
+        "diagnosis_matches_verified_evidence": null,
+        "measured_total_tokens": null,
+        "calls_usage": [],
+        "get_matches_post": true,
+        "fallback_usage": {
+          "input_tokens": null,
+          "output_tokens": null
+        }
+      }
+    },
+    {
+      "id": "fallback-summary-provider-error",
+      "fixture": "summary_error",
+      "output_token_budget": 256,
+      "expected": {
+        "status": "completed",
+        "finding": "no_available_replicas",
+        "diagnosis_source": "direct_mcp",
+        "diagnosis_model": null,
+        "evidence": [
+          {
+            "source": "kagent_a2a",
+            "verified": false,
+            "simulated": false,
+            "reason": "a2a_timeout",
+            "available_replicas": null
+          },
+          {
+            "source": "direct_mcp",
+            "verified": true,
+            "simulated": false,
+            "reason": null,
+            "available_replicas": 0
+          }
+        ],
+        "fallback_status": "failed",
+        "provider_calls": {
+          "bedrock": 1,
+          "mock": 0
+        },
+        "mcp_calls": 1,
+        "fallback_error": "summary_provider_error",
+        "diagnosis_matches_verified_evidence": true,
+        "measured_total_tokens": null,
+        "calls_usage": [
+          {
+            "outcome": "failed",
+            "input_tokens": null,
+            "output_tokens": null,
+            "reserved_output_tokens": 19
+          }
+        ],
+        "get_matches_post": true,
+        "fallback_usage": {
+          "input_tokens": null,
+          "output_tokens": null
+        }
+      }
+    }
+  ]
+}

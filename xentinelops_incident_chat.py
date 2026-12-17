@@ -1,9 +1,11 @@
 """Answer console questions using excerpts from the incident checkpoint."""
 
+from collections.abc import Callable, Sequence
 import json
 import re
 
-from xentinelops_llm import ChatProvider, ProviderError
+from xentinelops_llm import ChatMessage, ChatResult, ProviderError
+from xentinelops_model_usage import BudgetExhausted
 
 WRITE_REQUEST = re.compile(
     r"\b(?:scale|scaling|escal\w*|restart|reinici\w*|delete|elimin\w*|patch|"
@@ -54,7 +56,9 @@ def saved_sources(question: str, incident: dict) -> list[dict]:
     return []
 
 
-def answer_question(question: str, incident: dict, provider: ChatProvider) -> dict:
+def answer_question(
+    question: str, incident: dict, chat: Callable[[Sequence[ChatMessage]], ChatResult],
+) -> dict:
     sources = saved_sources(question, incident)
     if not sources:
         return {
@@ -65,7 +69,7 @@ def answer_question(question: str, incident: dict, provider: ChatProvider) -> di
 
     # The provider may choose an excerpt. Its free-form output never becomes incident evidence.
     try:
-        result = provider.chat([
+        result = chat([
             {"role": "system", "content": "Select the most relevant saved excerpt. Return only its 1-based number."},
             {"role": "user", "content": json.dumps({
                 "question": question,
@@ -73,6 +77,8 @@ def answer_question(question: str, incident: dict, provider: ChatProvider) -> di
             }, ensure_ascii=False)},
         ])
         selected = int(result.text.strip()) - 1
+    except BudgetExhausted as exc:
+        return {"status": "budget_exhausted", "answer": str(exc), "sources": []}
     except (ProviderError, ValueError):
         selected = 0
     source = sources[selected] if 0 <= selected < len(sources) else sources[0]

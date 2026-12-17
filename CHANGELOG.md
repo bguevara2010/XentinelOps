@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Phase 10
+
+- Persisted direct model usage and enforced a shared output-token budget per incident with atomic reservations and single-attempt Bedrock fallback.
+- Added eight offline API evaluation cases and a process-local A2A circuit breaker with a single recovery probe.
+- Added Prometheus instrumentation and OpenTelemetry spans for investigation, model usage, budget blocks, and circuit activity.
+- Added region-specific tariff snapshots and exact per-incident cost estimates. Published the XentinelOps LLMOps Grafana dashboard with four cumulative Bedrock cost and completeness cards for the active SQLite database.
+- Verified the dashboard using the saved Nova Micro call in a temporary SQLite copy. The 117 input and 64 output tokens yielded USD 0.000013055 without a new inference.
+
 ### Phase 09
 
 - Added an authenticated infrastructure preview that validates and records a replica-only Git diff for the inventory Deployment.

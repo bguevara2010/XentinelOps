@@ -25,6 +25,10 @@ data:
       - job_name: kube-state-metrics
         static_configs:
           - targets: [kube-state-metrics.xentinelops-demo.svc.cluster.local:8080]
+      # Kind bridge address of the Ubuntu-hosted incident API.
+      - job_name: xentinelops-incidents
+        static_configs:
+          - targets: [172.18.0.1:18087]
   inventory-rules.yml: |
     groups:
       - name: inventory
