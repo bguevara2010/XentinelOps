@@ -1,0 +1,41 @@
+binds:
+  - port: 8443
+    protocol: TLS
+    listeners:
+      - name: mcp-lab-tls
+        protocol: HTTPS
+        tls:
+          cert: /tls/tls.crt
+          key: /tls/tls.key
+        routes:
+          - name: deployment-health-lab
+            matches:
+              - path:
+                  exact: /mcp
+            policies:
+              jwtAuth:
+                mode: strict
+                issuer: https://kubernetes.default.svc.cluster.local
+                audiences: [xentinelops-agentgateway-lab]
+                jwks:
+                  file: /jwks/jwks.json
+              authorization:
+                rules:
+                  - allow: >-
+                      jwt.sub in [
+                        "system:serviceaccount:agentgateway-lab:langgraph-lab",
+                        "system:serviceaccount:kagent:deployment-health-investigator",
+                        "system:serviceaccount:kagent:kagent-controller"
+                      ]
+              mcpAuthorization:
+                rules:
+                  - allow: 'mcp.tool.name == "get_deployment_health"'
+            backends:
+              - mcp:
+                  prefixMode: never
+                  targets:
+                    - name: deployment-health
+                      mcp:
+                        host: deployment-health-mcp.kagent.svc.cluster.local
+                        port: 8000
+                        path: /mcp

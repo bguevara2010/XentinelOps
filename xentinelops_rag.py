@@ -175,3 +175,20 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def publication_status(approval: dict, markdown: str) -> str:
+    """Check the indexed RCA body and its approval marker against SQLite state."""
+    try:
+        with connect() as connection:
+            row = connection.execute(
+                """
+                SELECT 1 FROM runbook_chunks
+                WHERE path = %s AND source_type = 'rca' AND section = 'Incident RCA'
+                AND content = %s AND rca->>'incident_id' = %s AND rca->>'approved_at' = %s
+                """,
+                (approval["path"], markdown.strip(), approval["incident_id"], approval["approved_at"]),
+            ).fetchone()
+    except psycopg.Error:
+        return "unavailable"
+    return "published" if row else "not_published"

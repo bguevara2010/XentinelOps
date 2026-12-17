@@ -175,7 +175,7 @@ class IncidentFallbackTest(unittest.TestCase):
 
     def test_mcp_client_calls_named_tool(self):
         # Exercise the real helper, with only the SDK transport and session replaced.
-        with patch("xentinelops_fallback.streamablehttp_client") as transport, patch(
+        with patch("xentinelops_fallback.streamable_http_client") as transport, patch(
             "xentinelops_fallback.ClientSession", autospec=ClientSession
         ) as session_type:
             transport.return_value.__aenter__.return_value = ("read", "write", None)

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XentinelOps | Incident Console</title>
+<style>
+:root { color-scheme: light; font: 16px/1.55 system-ui, sans-serif; color: #142431; background: #eff3f7; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+header { background: #fff; border-bottom: 1px solid #ccd9e2; }
+.brand-header { max-width: 70rem; margin: 0 auto; padding: .5rem 1rem; display: flex; align-items: center; flex-wrap: wrap; gap: .25rem 1rem; }
+.brand-logo { display: block; width: min(18rem, 100%); height: auto; }
+header h1 { font-size: 1.15rem; color: #262650; margin: 0; }
+main { max-width: 70rem; margin: 2rem auto; padding: 0 1rem 2rem; }
+#open, section { background: #fff; border: 1px solid #ccd9e2; border-radius: .65rem; padding: 1.25rem; }
+#open, #ask { display: grid; grid-template-columns: 1.3fr 1fr auto; align-items: end; gap: 1rem; }
+label, input { display: block; width: 100%; }
+label { font-weight: 600; }
+input, button { font: inherit; padding: .55rem .75rem; border-radius: .35rem; }
+input { border: 1px solid #7891a4; margin-top: .3rem; }
+button { border: 1px solid #155061; background: #194682; color: white; cursor: pointer; }
+button:disabled { opacity: .6; cursor: wait; }
+:focus-visible { outline: 3px solid #247b96; outline-offset: 2px; }
+#ask { grid-template-columns: 1fr auto; }
+#chat-answer { white-space: pre-wrap; }
+#incident { display: grid; gap: 1rem; grid-template-columns: 1fr 1fr; }
+#incident[hidden] { display: none; }
+.wide { grid-column: 1 / -1; }
+h2 { margin: 0 0 .65rem; font-size: 1.15rem; }
+h3 { margin-bottom: .4rem; }
+p, pre, blockquote { overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; padding: .75rem; background: #f3f6f8; font-size: .875rem; }
+blockquote { margin-left: 0; border-left: 3px solid #7891a4; padding-left: 1rem; }
+#approval, #publication { font-weight: 600; }
+[hidden] { display: none !important; }
+@media (max-width: 43rem) { #open, #ask, #incident { grid-template-columns: 1fr; } }
+</style>
+<script src="/console/incident.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="brand-header">
+    <img class="brand-logo" src="/console/logo.png" alt="XentinelOps">
+    <h1>Incident Console</h1>
+  </div>
+</header>
+<main>
+  <form id="open">
+    <label>Incident ID<input id="incident-id" required></label>
+    <label>Bearer credential<input id="credential" type="password" autocomplete="off" spellcheck="false"></label>
+    <button id="open-button" type="submit">Open incident</button>
+  </form>
+  <p id="feedback" role="status" aria-live="polite"></p>
+  <div id="incident" hidden>
+    <section class="wide"><h2>Report</h2><p id="report"></p><p id="investigation"></p></section>
+    <section><h2>Evidence</h2><pre id="evidence"></pre></section>
+    <section><h2>Diagnosis</h2><pre id="diagnosis"></pre></section>
+    <section class="wide"><h2>Retrieved references</h2><div id="references"></div></section>
+    <section class="wide">
+      <h2>Ask about this incident</h2>
+      <form id="ask">
+        <label>Question<input id="question" maxlength="1000" required></label>
+        <button id="ask-button" type="submit">Ask</button>
+      </form>
+      <p id="chat-answer" role="status" aria-live="polite"></p>
+      <ul id="chat-sources"></ul>
+    </section>
+    <section class="wide">
+      <h2>RCA</h2>
+      <p id="approval"></p>
+      <p id="publication"></p>
+      <pre id="approval-details" hidden></pre>
+      <button id="approve" type="button" hidden>Approve RCA</button>
+      <div id="draft"></div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

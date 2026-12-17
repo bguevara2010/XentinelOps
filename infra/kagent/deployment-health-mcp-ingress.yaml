@@ -1,0 +1,24 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: deployment-health-mcp-ingress
+  namespace: kagent
+spec:
+  endpointSelector:
+    matchLabels:
+      app: deployment-health-mcp
+      io.cilium.k8s.policy.serviceaccount: deployment-health-mcp
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kagent
+            kagent: deployment-health-investigator
+            io.cilium.k8s.policy.serviceaccount: deployment-health-investigator
+        - matchLabels:
+            io.kubernetes.pod.namespace: kagent
+            app.kubernetes.io/component: controller
+            io.cilium.k8s.policy.serviceaccount: kagent-controller
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP

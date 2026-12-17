@@ -1,0 +1,20 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: deployment-health-mcp-agentgateway-lab
+  namespace: kagent
+spec:
+  endpointSelector:
+    matchLabels:
+      app: deployment-health-mcp
+      io.cilium.k8s.policy.serviceaccount: deployment-health-mcp
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: agentgateway-lab
+            app: agentgateway-lab
+            io.cilium.k8s.policy.serviceaccount: agentgateway-lab
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
