@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from functools import partial
+from hashlib import sha256
 import math
 import os
 from pathlib import Path
@@ -12,7 +13,8 @@ from threading import Lock
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Response
+from fastapi.responses import FileResponse
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
@@ -26,10 +28,13 @@ from xentinelops_a2a import (
     UnverifiedEvidence,
     VerifiedEvidence,
 )
+from xentinelops_approval_auth import ApprovalAuthorization, Identity
 from xentinelops_alertmanager import AlertOccurrences, AlertResult, WebhookPayload, WebhookResult
 from xentinelops_fallback import DeploymentHealthFallback, FallbackSummary
 from xentinelops_github import GitHubCorrelation, GitHubHistory
-from xentinelops_llm import MockProvider
+from xentinelops_incident_chat import WRITE_REQUEST, answer_question
+from xentinelops_llm import DEFAULT_MODEL, DEFAULT_URL, MockProvider, OllamaProvider
+from xentinelops_opa import IncidentPolicy, OPAUnavailable
 from xentinelops_rca import (
     RCA_DIR, ClosureRequest, IncidentClosure, RCAApproval, RCAReference,
     closure_record, draft_rca, export_approved_rca,
@@ -201,7 +206,7 @@ def collect_fallback(state: IncidentState, *, fallback: DeploymentHealthFallback
         return mark_investigation_incomplete(state)
     record: FallbackSummary = {
         "reason": trigger["reason"],
-        "provider": "bedrock",
+        "provider": fallback.provider_name,
         "model": fallback.model_id,
         "status": "pending",
         "input_tokens": None,
@@ -229,7 +234,8 @@ def finish_fallback(
     if observation is None:
         return mark_investigation_incomplete(state)
     result = diagnose_verified(state)
-    if fallback is None or fallback.model_id != record["model"]:
+    if (fallback is None or fallback.model_id != record["model"]
+            or fallback.provider_name != record["provider"]):
         result["fallback_summary"] = {**record, "status": "failed", "error": "fallback_configuration_changed"}
         return result
     result["fallback_summary"] = fallback.summarize(config["configurable"]["thread_id"], record, observation)
@@ -338,6 +344,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     workflow.add_edge("needs_context", END)
     with SqliteSaver.from_conn_string(str(db_path)) as checkpointer:
         app.state.alert_occurrences = AlertOccurrences(checkpointer.conn)
+        app.state.approval_authorization = ApprovalAuthorization(checkpointer.conn)
+        app.state.incident_policy = IncidentPolicy(
+            os.environ.get("XENTINELOPS_OPA_URL", "http://127.0.0.1:18181")
+        )
+        chat_mode = os.environ.get("XENTINELOPS_CONSOLE_CHAT_PROVIDER", "mock")
+        if chat_mode == "mock":
+            app.state.console_chat_provider = MockProvider()
+        elif chat_mode == "ollama":
+            app.state.console_chat_provider = OllamaProvider(
+                base_url=os.environ.get("XENTINELOPS_OLLAMA_URL", DEFAULT_URL),
+                model=os.environ.get("XENTINELOPS_CONSOLE_CHAT_MODEL", DEFAULT_MODEL),
+                max_output_tokens=16,
+            )
+        else:
+            raise ValueError("XENTINELOPS_CONSOLE_CHAT_PROVIDER must be mock or ollama")
         app.state.github_history = None
         if os.environ.get("XENTINELOPS_ENABLE_GITHUB") == "true":
             hours = int(os.environ.get("XENTINELOPS_GITHUB_WINDOW_HOURS", "24"))
@@ -473,13 +494,40 @@ def incident_opened_at(config: RunnableConfig) -> str:
     )
 
 
+def authorize_incident(incident_id: UUID, authorization: str | None, action: str) -> Identity:
+    audit = app.state.approval_authorization
+    identity = audit.authenticate(authorization)
+    if identity is None:
+        audit.record(incident_id, "unauthenticated", None, action=action, reason="invalid_credential")
+        raise HTTPException(
+            status_code=401, detail="Valid bearer credentials required",
+            headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"},
+        )
+    try:
+        allowed, reason = app.state.incident_policy.decide(identity, action, incident_id)
+    except OPAUnavailable as exc:
+        audit.record(incident_id, "policy_unavailable", identity, action=action, reason="opa_unavailable")
+        raise HTTPException(status_code=503, detail="Incident authorization service unavailable") from exc
+    audit.record(incident_id, "allowed" if allowed else "forbidden", identity, action=action, reason=reason)
+    if not allowed:
+        detail = "Incident chat is read-only." if reason == "chat_is_read_only" else "Action is not permitted."
+        raise HTTPException(status_code=403, detail=detail)
+    return identity
+
+
 @app.post("/incidents/{incident_id}/rca/approve")
-def approve_rca(incident_id: UUID) -> IncidentResponse:
+def approve_rca(
+    incident_id: UUID, authorization: Annotated[str | None, Header()] = None
+) -> IncidentResponse:
     with app.state.execution_lock:
+        identity = authorize_incident(incident_id, authorization, "rca.approve")
         incident = incident_response(incident_id)
         if "closure" not in incident or "rca_markdown" not in incident:
             raise HTTPException(status_code=409, detail="Close the incident before approving its RCA")
+        draft_sha256 = sha256(incident["rca_markdown"].encode("utf-8")).hexdigest()
         approval = incident.get("rca_approval")
+        if approval is not None and approval.get("draft_sha256", draft_sha256) != draft_sha256:
+            raise HTTPException(status_code=409, detail="Saved draft differs from the approved draft")
         if approval is None:
             config = thread_config(incident_id)
             closure = incident["closure"]
@@ -488,6 +536,8 @@ def approve_rca(incident_id: UUID) -> IncidentResponse:
                 "incident_date": incident_opened_at(config),
                 "resolved_at": closure["resolved_at"],
                 "approved_at": datetime.now(timezone.utc).isoformat(),
+                "approved_by": identity.name,
+                "draft_sha256": draft_sha256,
                 "laboratory": closure["laboratory"],
                 "simulated_evidence": any(item["simulated"] for item in incident["evidence"]),
                 "action": closure["action"],
@@ -499,3 +549,63 @@ def approve_rca(incident_id: UUID) -> IncidentResponse:
         except OSError as exc:
             raise HTTPException(status_code=503, detail="RCA approved. Retry export when storage is available.") from exc
         return incident_response(incident_id)
+
+
+CONSOLE_DIR = Path(__file__).resolve().parent / "ui"
+
+
+@app.get("/console", include_in_schema=False)
+def incident_console() -> FileResponse:
+    return FileResponse(CONSOLE_DIR / "incident-console.html", headers={
+        "Content-Security-Policy": (
+            "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        ),
+        "X-Content-Type-Options": "nosniff",
+    })
+
+
+@app.get("/console/logo.png", include_in_schema=False)
+def incident_console_logo() -> FileResponse:
+    return FileResponse(CONSOLE_DIR / "xentinelops-logo.png", media_type="image/png")
+
+
+@app.get("/console/incident.js", include_in_schema=False)
+def incident_console_script() -> FileResponse:
+    return FileResponse(CONSOLE_DIR / "incident-console.js", media_type="text/javascript")
+
+
+@app.get("/console/incidents/{incident_id}")
+def console_incident(
+    incident_id: UUID, response: Response, authorization: Annotated[str | None, Header()] = None
+) -> dict:
+    with app.state.execution_lock:
+        identity = authorize_incident(incident_id, authorization, "incident.read")
+        incident = incident_response(incident_id)
+    publication = "not_published"
+    if "rca_approval" in incident:
+        try:
+            from xentinelops_rag import publication_status
+
+            publication = publication_status(incident["rca_approval"], incident["rca_markdown"])
+        except ImportError:
+            publication = "unavailable"
+    response.headers["Cache-Control"] = "no-store"
+    return {"role": identity.role, "incident": incident, "publication": publication}
+
+
+class IncidentQuestion(BaseModel):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+@app.post("/console/incidents/{incident_id}/ask")
+def ask_incident(
+    incident_id: UUID, body: IncidentQuestion, response: Response,
+    authorization: Annotated[str | None, Header()] = None,
+) -> dict:
+    with app.state.execution_lock:
+        action = "incident.chat.write" if WRITE_REQUEST.search(body.question) else "incident.ask"
+        authorize_incident(incident_id, authorization, action)
+        incident = incident_response(incident_id)
+    response.headers["Cache-Control"] = "no-store"
+    return answer_question(body.question, incident, app.state.console_chat_provider)

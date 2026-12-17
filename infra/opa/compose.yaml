@@ -1,0 +1,9 @@
+name: xentinelops-policy
+services:
+  opa:
+    image: openpolicyagent/opa:1.4.2-static
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "/policies"]
+    ports:
+      - "127.0.0.1:18181:8181"
+    volumes:
+      - "./incident.rego:/policies/incident.rego:ro"

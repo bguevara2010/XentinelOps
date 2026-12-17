@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Phase 08
+
+- Added reviewer-only RCA approval with an audit trail, approval timestamp, and SHA-256 fingerprint of the saved draft.
+- Added the authenticated incident console and source-backed, read-only chat. The console displays RCA approval and verified publication in RAG separately.
+- Added OPA rules for console reads, investigation chat, and RCA approval. The API records policy outcomes and reasons and fails closed when OPA is unavailable.
+- Scoped MCP ingress with Cilium and verified the authorized investigator path and an unauthorized pod drop with Hubble.
+- Verified optional LangGraph fallback through agentgateway over TLS and Streamable HTTP, including JWT file replacement without an API restart and denial of a wrong-audience token.
+- Kept kagent discovery and investigation on the direct MCP Service. Documented successful controller discovery through the lab gateway using a static credential and the separate projected-token limitations in both kagent clients.
+
 ### Phase 07
 
 - Added a dedicated local pgvector database, Ollama embeddings, and transactional indexing for two operational runbooks.

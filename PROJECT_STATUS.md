@@ -96,3 +96,17 @@ See the [Phase 06 guide](docs/phase-06.md) for commands, incident IDs, and verif
 | RCA lifecycle | Closed and approved a laboratory incident using its saved draft. An index timeout preserved approval, and repeat loads stored one RCA. A new HTTP 502 incident retrieved the prior RCA with its laboratory and simulation flags and kept its own diagnosis. |
 
 See the [Phase 07 guide](docs/phase-07.md) for reproduction commands and the approved laboratory example.
+
+## Phase 08 · Verification complete
+
+| Check | Result |
+| --- | --- |
+| RCA approval and audit | The API returned 401 without a valid credential and 403 for the viewer. The reviewer approved the saved draft. SQLite retained the reviewer, approval time, draft SHA-256, and authorization decisions. |
+| Incident console | The authenticated console displayed saved evidence, diagnosis, references, and the RCA draft. The read-only chat cited stored sources, reported insufficient evidence when appropriate, and denied and audited an attempt to scale inventory. Approval and verified publication in RAG are displayed separately. |
+| OPA | Versioned Rego governed console reads, chat, and RCA approval. Denied decisions were audited. An unavailable OPA returned HTTP 503 before the protected operation ran. |
+| Cilium | The investigator reached the MCP service and Hubble recorded a policy drop for the unauthorized pod. The MCP identity could read only the named workloads in the tested scope. The lab overlay allows the agentgateway workload to reach the same MCP port. |
+| LangGraph gateway fallback | Two incidents recovered matching 1/1/1 inventory counts after an A2A connection failure, with a JWT file replacement between requests in one Uvicorn process. An incorrect audience returned HTTP 401 at the gateway and produced no MCP call or summary attempt. |
+| Active route and rotation limits | kagent discovery and investigation still use the direct MCP Service. The controller discovered the tool through the TLS lab gateway using a temporary static Secret. Neither the controller nor the investigator can attach a projected JWT file to MCP requests in 0.10.7. LangGraph retains direct MCP as the default and can opt into the verified HTTPS gateway route. |
+| Review checks | All 40 tests, `make check`, and `git diff --check` passed. |
+
+See the [Phase 08 guide](docs/phase-08.md) for the access checks, gateway evidence, and the separate rotation limits for the controller and investigator.

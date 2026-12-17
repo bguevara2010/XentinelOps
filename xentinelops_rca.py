@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, StringConstraints
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 RCA_DIR = Path("docs/rca")
 APPROVAL_PREFIX = "<!-- xentinelops-approved-rca: "
@@ -112,6 +112,8 @@ class RCAReference(TypedDict):
 
 class RCAApproval(RCAReference):
     path: str
+    approved_by: NotRequired[str]
+    draft_sha256: NotRequired[str]
 
 
 def export_approved_rca(approval: RCAApproval, markdown: str) -> None:
