@@ -17,7 +17,10 @@ class IncidentPolicy:
     def __init__(self, base_url: str) -> None:
         self.url = base_url.rstrip("/") + "/v1/data/xentinelops/incident/decision"
 
-    def decide(self, identity: Identity, action: str, incident_id: UUID) -> tuple[bool, str]:
+    def decide(
+        self, identity: Identity, action: str, incident_id: UUID, *,
+        proposal_requester: str | None = None, proposal_approver: str | None = None,
+    ) -> tuple[bool, str]:
         request = Request(
             self.url,
             data=json.dumps({"input": {
@@ -25,6 +28,8 @@ class IncidentPolicy:
                 "role": identity.role,
                 "action": action,
                 "incident_id": str(incident_id),
+                **({"proposal_requester": proposal_requester} if proposal_requester is not None else {}),
+                **({"proposal_approver": proposal_approver} if proposal_approver is not None else {}),
             }}).encode(),
             headers={"Content-Type": "application/json"},
             method="POST",

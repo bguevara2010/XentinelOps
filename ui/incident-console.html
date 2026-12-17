@@ -22,7 +22,9 @@ input { border: 1px solid #7891a4; margin-top: .3rem; }
 button { border: 1px solid #155061; background: #194682; color: white; cursor: pointer; }
 button:disabled { opacity: .6; cursor: wait; }
 :focus-visible { outline: 3px solid #247b96; outline-offset: 2px; }
-#ask { grid-template-columns: 1fr auto; }
+#ask, .proposal-form { grid-template-columns: 1fr auto; }
+.proposal-form { display: grid; align-items: end; gap: 1rem; }
+.proposal-form + .proposal-form { margin-top: 1rem; }
 #chat-answer { white-space: pre-wrap; }
 #incident { display: grid; gap: 1rem; grid-template-columns: 1fr 1fr; }
 #incident[hidden] { display: none; }
@@ -34,7 +36,7 @@ pre { white-space: pre-wrap; padding: .75rem; background: #f3f6f8; font-size: .8
 blockquote { margin-left: 0; border-left: 3px solid #7891a4; padding-left: 1rem; }
 #approval, #publication { font-weight: 600; }
 [hidden] { display: none !important; }
-@media (max-width: 43rem) { #open, #ask, #incident { grid-template-columns: 1fr; } }
+@media (max-width: 43rem) { #open, #ask, #incident, .proposal-form { grid-template-columns: 1fr; } }
 </style>
 <script src="/console/incident.js" defer></script>
 </head>
@@ -65,6 +67,27 @@ blockquote { margin-left: 0; border-left: 3px solid #7891a4; padding-left: 1rem;
       </form>
       <p id="chat-answer" role="status" aria-live="polite"></p>
       <ul id="chat-sources"></ul>
+    </section>
+    <section class="wide">
+      <h2>Request infrastructure change</h2>
+      <p>Preview two replicas for inventory in xentinelops-demo.</p>
+      <p id="proposal-role"></p>
+      <div id="proposal-tools" hidden>
+        <form id="propose" class="proposal-form">
+          <label>Requested change<input id="change-text" maxlength="500" required placeholder="quiero dos réplicas de inventory"></label>
+          <button type="submit">Generate preview</button>
+        </form>
+        <form id="read-proposal" class="proposal-form">
+          <label>Proposal ID<input id="proposal-id" required></label>
+          <button type="submit">Open proposal</button>
+        </form>
+      </div>
+      <p id="proposal-feedback" role="status"></p>
+      <p id="proposal-publication" role="status" hidden>Published on GitHub: <a id="proposal-pr" rel="noopener noreferrer"></a></p>
+      <pre id="proposal-details" hidden></pre>
+      <pre id="proposal-diff" hidden></pre>
+      <button id="approve-change" type="button" hidden>Approve change</button>
+      <button id="publish-change" type="button" hidden>Publish draft PR</button>
     </section>
     <section class="wide">
       <h2>RCA</h2>

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Phase 09
+
+- Added an authenticated infrastructure preview that validates and records a replica-only Git diff for the inventory Deployment.
+- Added OPA-authorized approval by a second reviewer and an opt-in GitHub draft publication action with retry reconciliation.
+- Added pinned Argo CD manifests and a manual Application scoped to the inventory Deployment and Service in `xentinelops-demo`.
+- Verified the live rollout via [PR #10](https://github.com/bguevara2010/XentinelOps/pull/10) at 2/2 inventory replicas and the rollback via [PR #11](https://github.com/bguevara2010/XentinelOps/pull/11) at 1/1. Argo CD was Synced and Healthy on the revert merge.
+
 ### Phase 08
 
 - Added reviewer-only RCA approval with an audit trail, approval timestamp, and SHA-256 fingerprint of the saved draft.

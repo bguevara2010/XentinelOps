@@ -110,3 +110,15 @@ See the [Phase 07 guide](docs/phase-07.md) for reproduction commands and the app
 | Review checks | All 40 tests, `make check`, and `git diff --check` passed. |
 
 See the [Phase 08 guide](docs/phase-08.md) for the access checks, gateway evidence, and the separate rotation limits for the controller and investigator.
+
+## Phase 09 · Verification complete
+
+| Check | Result |
+| --- | --- |
+| Controlled preview | The authenticated console recorded a typed request to scale only `xentinelops-demo/inventory` from one to two replicas. The preview was recovered from SQLite after an API restart. |
+| Independent approval | OPA required a second reviewer. The server verified the base SHA, diff fingerprint, and replica-only change. Self-approval and incorrect fingerprints were rejected, and an advanced base marked a proposal stale. |
+| Draft publication | SQLite recorded `lab-requester`, approval by `lab-approver`, and the resulting [PR #10](https://github.com/bguevara2010/XentinelOps/pull/10). Simulated GitHub tests verified reconciliation after lost responses to branch and PR creation. |
+| Manual rollout and rollback | Argo CD synchronized the PR #10 merge `bc6e25b`. Prometheus observed 2 desired and 2 available inventory replicas. After [revert PR #11](https://github.com/bguevara2010/XentinelOps/pull/11), Argo CD synchronized `8c3acc4` and inventory returned to 1 desired and 1 available. The Application was Synced and Healthy at close. |
+| Review checks | All 46 tests, `make check`, and the staged whitespace check passed. |
+
+See the [Phase 09 guide](docs/phase-09.md) for the request and approval records, synchronized revisions, and observation times.

@@ -4,6 +4,8 @@ const element = (id) => document.getElementById(id);
 let credential = "";
 let openedId = "";
 let busy = false;
+let reviewerName = "";
+let displayedProposal = null;
 
 function text(tag, value) {
     const node = document.createElement(tag);
@@ -95,6 +97,11 @@ function render(data) {
     element("draft").replaceChildren(
         item.rca_markdown ? draftMarkdown(item.rca_markdown) : text("p", "No RCA draft recorded.")
     );
+    const canPreview = data.role === "reviewer";
+    reviewerName = canPreview ? data.identity : "";
+    element("proposal-tools").hidden = !canPreview;
+    element("proposal-role").textContent = canPreview ? "" : "A reviewer credential is required.";
+    element("proposal-role").hidden = canPreview;
     element("incident").hidden = false;
 }
 
@@ -125,6 +132,10 @@ element("open").addEventListener("submit", (event) => {
         element("question").value = "";
         element("chat-answer").textContent = "";
         element("chat-sources").replaceChildren();
+        element("proposal-id").value = "";
+        element("change-text").value = "";
+        element("proposal-feedback").textContent = "";
+        renderProposal(null);
         openedId = encodeURIComponent(element("incident-id").value.trim());
         render(await api(`/console/incidents/${openedId}`));
     });
@@ -157,5 +168,121 @@ element("ask").addEventListener("submit", async (event) => {
         if (openedId === incidentId) element("chat-answer").textContent = error.message;
     } finally {
         element("ask-button").disabled = false;
+    }
+});
+
+function renderProposal(proposal) {
+    displayedProposal = proposal;
+    element("approve-change").hidden = !proposal || proposal.status !== "pending"
+        || !reviewerName || reviewerName === proposal.requested_by;
+    const publication = proposal?.publication;
+    element("publish-change").hidden = !proposal || proposal.status !== "approved"
+        || reviewerName !== proposal.approval?.approved_by || Boolean(publication);
+    element("proposal-publication").hidden = !publication;
+    const pr = element("proposal-pr");
+    pr.textContent = publication ? `Open draft PR #${publication.number}` : "";
+    if (publication) pr.href = publication.url;
+    else pr.removeAttribute("href");
+    const details = element("proposal-details");
+    const diff = element("proposal-diff");
+    details.hidden = diff.hidden = !proposal;
+    if (!proposal) {
+        details.textContent = diff.textContent = "";
+        return;
+    }
+    element("proposal-id").value = proposal.proposal_id;
+    const target = proposal.target;
+    details.textContent = [
+        `Requested by: ${proposal.requested_by}`,
+        `Target: ${target.kind} ${target.namespace}/${target.name} · ${target.replicas} replicas`,
+        `Manifest: ${proposal.path}`,
+        `Base SHA: ${proposal.base_sha}`,
+        `Diff SHA-256: ${proposal.diff_sha256}`,
+        `Validations: ${proposal.validations.join(", ")}`,
+        `Status: ${proposal.status}`,
+        ...(proposal.approval ? [
+            `Approved by: ${proposal.approval.approved_by}`,
+            `Approved at: ${proposal.approval.approved_at}`,
+            `Approved base SHA: ${proposal.approval.base_sha}`,
+            `Approved diff SHA-256: ${proposal.approval.diff_sha256}`,
+        ] : []),
+    ].join("\n");
+    diff.textContent = proposal.diff;
+}
+
+for (const [formId, preview] of [["propose", true], ["read-proposal", false]]) {
+    element(formId).addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        const incidentId = openedId;
+        const base = `/console/incidents/${incidentId}/infrastructure-proposals`;
+        const button = event.submitter;
+        button.disabled = true;
+        renderProposal(null);
+        element("proposal-feedback").textContent = "";
+        try {
+            const proposal = preview
+                ? await api(base, "POST", {request: element("change-text").value.trim()})
+                : await api(`${base}/${encodeURIComponent(element("proposal-id").value.trim())}`);
+            if (openedId !== incidentId || busy) return;
+            renderProposal(proposal);
+            element("proposal-feedback").textContent = preview ? "Preview saved." : "Saved preview loaded.";
+        } catch (error) {
+            if (openedId === incidentId && !busy) element("proposal-feedback").textContent = error.message;
+        } finally {
+            button.disabled = false;
+        }
+    });
+}
+
+element("approve-change").addEventListener("click", async (event) => {
+    const proposal = displayedProposal;
+    const incidentId = openedId;
+    const button = event.currentTarget;
+    if (busy || !proposal || button.disabled) return;
+    button.disabled = true;
+    element("proposal-feedback").textContent = "";
+    const path = `/console/incidents/${incidentId}/infrastructure-proposals/${proposal.proposal_id}`;
+    const stillDisplayed = () => !busy && openedId === incidentId && displayedProposal === proposal;
+    try {
+        const approved = await api(`${path}/approve`, "POST", {
+            base_sha: proposal.base_sha, diff_sha256: proposal.diff_sha256,
+        });
+        if (stillDisplayed()) {
+            renderProposal(approved);
+            element("proposal-feedback").textContent = "Change approved.";
+        }
+    } catch (error) {
+        const saved = await api(path).catch(() => null);
+        if (stillDisplayed()) {
+            if (saved) renderProposal(saved);
+            element("proposal-feedback").textContent = error.message;
+        }
+    } finally {
+        button.disabled = false;
+    }
+});
+
+element("publish-change").addEventListener("click", async (event) => {
+    const proposal = displayedProposal;
+    const incidentId = openedId;
+    const button = event.currentTarget;
+    if (busy || !proposal || button.disabled) return;
+    button.disabled = true;
+    button.textContent = "Publishing…";
+    element("proposal-feedback").textContent = "Publishing draft PR to GitHub…";
+    const path = `/console/incidents/${incidentId}/infrastructure-proposals/${proposal.proposal_id}`;
+    const stillDisplayed = () => !busy && openedId === incidentId && displayedProposal === proposal;
+    try {
+        const published = await api(`${path}/publish`, "POST");
+        if (stillDisplayed()) {
+            renderProposal(published);
+            element("proposal-feedback").textContent = "";
+        }
+    } catch (error) {
+        if (stillDisplayed()) element("proposal-feedback").textContent = error.message;
+    } finally {
+        button.textContent = "Publish draft PR";
+        button.disabled = false;
     }
 });
