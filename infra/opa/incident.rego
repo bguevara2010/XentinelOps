@@ -33,3 +33,32 @@ decision := {"allow": false, "reason": "chat_is_read_only"} if {
     valid_subject
     input.action == "incident.chat.write"
 }
+
+decision := {"allow": true, "reason": "infrastructure_preview_role"} if {
+    valid_subject
+    input.role == "reviewer"
+    input.action in {"infra.propose", "infra.proposal.read"}
+}
+
+decision := {"allow": true, "reason": "independent_infrastructure_reviewer"} if {
+    valid_subject
+    input.role == "reviewer"
+    input.action == "infra.approve"
+    is_string(input.proposal_requester)
+    input.proposal_requester != ""
+    input.identity != input.proposal_requester
+}
+
+decision := {"allow": false, "reason": "independent_reviewer_required"} if {
+    valid_subject
+    input.role == "reviewer"
+    input.action == "infra.approve"
+    input.identity == input.proposal_requester
+}
+
+decision := {"allow": true, "reason": "approved_proposal_publisher"} if {
+    valid_subject
+    input.role == "reviewer"
+    input.action == "infra.publish"
+    input.identity == input.proposal_approver
+}

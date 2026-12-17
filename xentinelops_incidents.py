@@ -32,7 +32,11 @@ from xentinelops_approval_auth import ApprovalAuthorization, Identity
 from xentinelops_alertmanager import AlertOccurrences, AlertResult, WebhookPayload, WebhookResult
 from xentinelops_fallback import DeploymentHealthFallback, FallbackSummary
 from xentinelops_github import GitHubCorrelation, GitHubHistory
+from xentinelops_github_publish import GitHubPublisher, PublicationUnavailable
 from xentinelops_incident_chat import WRITE_REQUEST, answer_question
+from xentinelops_infrastructure import (
+    REQUEST, PreviewUnavailable, Proposal, Proposals, ReplicaTarget, ReviewConflict, build_proposal,
+)
 from xentinelops_llm import DEFAULT_MODEL, DEFAULT_URL, MockProvider, OllamaProvider
 from xentinelops_opa import IncidentPolicy, OPAUnavailable
 from xentinelops_rca import (
@@ -343,6 +347,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     workflow.add_edge("diagnosis", END)
     workflow.add_edge("needs_context", END)
     with SqliteSaver.from_conn_string(str(db_path)) as checkpointer:
+        app.state.infrastructure_proposals = Proposals(checkpointer.conn)
         app.state.alert_occurrences = AlertOccurrences(checkpointer.conn)
         app.state.approval_authorization = ApprovalAuthorization(checkpointer.conn)
         app.state.incident_policy = IncidentPolicy(
@@ -494,7 +499,10 @@ def incident_opened_at(config: RunnableConfig) -> str:
     )
 
 
-def authorize_incident(incident_id: UUID, authorization: str | None, action: str) -> Identity:
+def authorize_incident(
+    incident_id: UUID, authorization: str | None, action: str, *,
+    proposal_requester: str | None = None, proposal_approver: str | None = None,
+) -> Identity:
     audit = app.state.approval_authorization
     identity = audit.authenticate(authorization)
     if identity is None:
@@ -504,13 +512,21 @@ def authorize_incident(incident_id: UUID, authorization: str | None, action: str
             headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"},
         )
     try:
-        allowed, reason = app.state.incident_policy.decide(identity, action, incident_id)
+        context = {
+            key: value for key, value in {
+                "proposal_requester": proposal_requester, "proposal_approver": proposal_approver,
+            }.items() if value is not None
+        }
+        allowed, reason = app.state.incident_policy.decide(identity, action, incident_id, **context)
     except OPAUnavailable as exc:
         audit.record(incident_id, "policy_unavailable", identity, action=action, reason="opa_unavailable")
         raise HTTPException(status_code=503, detail="Incident authorization service unavailable") from exc
     audit.record(incident_id, "allowed" if allowed else "forbidden", identity, action=action, reason=reason)
     if not allowed:
-        detail = "Incident chat is read-only." if reason == "chat_is_read_only" else "Action is not permitted."
+        detail = {
+            "chat_is_read_only": "Incident chat is read-only.",
+            "independent_reviewer_required": "A reviewer other than the requester must approve this change.",
+        }.get(reason, "Action is not permitted.")
         raise HTTPException(status_code=403, detail=detail)
     return identity
 
@@ -591,7 +607,7 @@ def console_incident(
         except ImportError:
             publication = "unavailable"
     response.headers["Cache-Control"] = "no-store"
-    return {"role": identity.role, "incident": incident, "publication": publication}
+    return {"role": identity.role, "identity": identity.name, "incident": incident, "publication": publication}
 
 
 class IncidentQuestion(BaseModel):
@@ -609,3 +625,104 @@ def ask_incident(
         incident = incident_response(incident_id)
     response.headers["Cache-Control"] = "no-store"
     return answer_question(body.question, incident, app.state.console_chat_provider)
+
+
+class InfrastructureRequest(BaseModel):
+    request: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+@app.post("/console/incidents/{incident_id}/infrastructure-proposals", status_code=201)
+def propose_infrastructure_change(
+    incident_id: UUID, body: InfrastructureRequest, response: Response,
+    authorization: Annotated[str | None, Header()] = None,
+) -> Proposal:
+    with app.state.execution_lock:
+        identity = authorize_incident(incident_id, authorization, "infra.propose")
+        incident_response(incident_id)
+        if not REQUEST.fullmatch(body.request):
+            raise HTTPException(
+                status_code=422,
+                detail="Request is ambiguous or outside the allowed scope: two replicas of inventory only.",
+            )
+        try:
+            proposal = build_proposal(incident_id, identity.name, ReplicaTarget())
+        except PreviewUnavailable as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        app.state.infrastructure_proposals.save(proposal)
+    response.headers["Cache-Control"] = "no-store"
+    return proposal
+
+
+@app.get("/console/incidents/{incident_id}/infrastructure-proposals/{proposal_id}")
+def read_infrastructure_proposal(
+    incident_id: UUID, proposal_id: UUID, response: Response,
+    authorization: Annotated[str | None, Header()] = None,
+) -> Proposal:
+    with app.state.execution_lock:
+        authorize_incident(incident_id, authorization, "infra.proposal.read")
+        proposal = app.state.infrastructure_proposals.get(incident_id, proposal_id)
+    if proposal is None:
+        raise HTTPException(status_code=404, detail="Proposal not found.")
+    response.headers["Cache-Control"] = "no-store"
+    return proposal
+
+
+class InfrastructureReview(BaseModel):
+    base_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    diff_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+@app.post("/console/incidents/{incident_id}/infrastructure-proposals/{proposal_id}/approve")
+def approve_infrastructure_change(
+    incident_id: UUID, proposal_id: UUID, body: InfrastructureReview, response: Response,
+    authorization: Annotated[str | None, Header()] = None,
+) -> Proposal:
+    with app.state.execution_lock:
+        store = app.state.infrastructure_proposals
+        proposal = store.get(incident_id, proposal_id)
+        if proposal is None:
+            authorize_incident(incident_id, authorization, "infra.proposal.read")
+            raise HTTPException(status_code=404, detail="Proposal not found.")
+        identity = authorize_incident(
+            incident_id, authorization, "infra.approve", proposal_requester=proposal.requested_by,
+        )
+        try:
+            reviewed = store.approve(incident_id, proposal_id, identity.name, body.base_sha, body.diff_sha256)
+        except (PreviewUnavailable, ReviewConflict) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if reviewed.status == "stale":
+        raise HTTPException(status_code=409, detail="Main has advanced. Regenerate this proposal before approval.")
+    response.headers["Cache-Control"] = "no-store"
+    return reviewed
+
+
+
+@app.post("/console/incidents/{incident_id}/infrastructure-proposals/{proposal_id}/publish")
+def publish_infrastructure_change(
+    incident_id: UUID, proposal_id: UUID, response: Response,
+    authorization: Annotated[str | None, Header()] = None,
+) -> Proposal:
+    with app.state.execution_lock:
+        store = app.state.infrastructure_proposals
+        proposal = store.get(incident_id, proposal_id)
+        if proposal is None or proposal.approval is None or proposal.status != "approved":
+            authorize_incident(incident_id, authorization, "infra.proposal.read")
+            if proposal is None:
+                raise HTTPException(status_code=404, detail="Proposal not found.")
+            raise HTTPException(status_code=409, detail="Approve this proposal before publishing.")
+        authorize_incident(
+            incident_id, authorization, "infra.publish", proposal_approver=proposal.approval.approved_by,
+        )
+    credential_file = os.environ.get("XENTINELOPS_GITHUB_PUBLISH_TOKEN_FILE")
+    if not credential_file:
+        raise HTTPException(status_code=503, detail="The GitHub publication credential is not configured.")
+    try:
+        publication = GitHubPublisher(Path(credential_file)).publish(proposal)
+        with app.state.execution_lock:
+            published = store.record_publication(incident_id, proposal_id, publication)
+    except (PreviewUnavailable, ReviewConflict) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except PublicationUnavailable as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    response.headers["Cache-Control"] = "no-store"
+    return published

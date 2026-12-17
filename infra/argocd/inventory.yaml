@@ -1,0 +1,39 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: xentinelops-inventory
+  namespace: argocd
+spec:
+  description: Inventory baseline in the local XentinelOps demo
+  sourceRepos:
+    - https://github.com/bguevara2010/XentinelOps.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: xentinelops-demo
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ""
+      kind: Service
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: xentinelops-inventory
+  namespace: argocd
+spec:
+  project: xentinelops-inventory
+  source:
+    repoURL: https://github.com/bguevara2010/XentinelOps.git
+    targetRevision: main
+    path: infra/demo
+    directory:
+      recurse: false
+      include: inventory.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: xentinelops-demo
+  syncPolicy:
+    syncOptions:
+      - FailOnSharedResource=true
