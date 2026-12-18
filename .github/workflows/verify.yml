@@ -1,0 +1,48 @@
+name: Verify XentinelOps
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      XENTINELOPS_EVIDENCE_MODE: simulated
+      XENTINELOPS_ENABLE_FALLBACK: "false"
+      XENTINELOPS_ENABLE_GITHUB: "false"
+      XENTINELOPS_ENABLE_KNOWLEDGE: "false"
+      XENTINELOPS_SLACK_CHANNEL_ID: ""
+      XENTINELOPS_GITHUB_PUBLISH_TOKEN_FILE: ""
+      XENTINELOPS_OTLP_TRACES_ENDPOINT: ""
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare the local main ref and Python dependencies
+        run: |
+          git show-ref --verify --quiet refs/heads/main || git branch main refs/remotes/origin/main
+          make bootstrap
+          .venv/bin/python -m pip install -r requirements-orchestration.txt -r requirements-rag.txt -r requirements-slack.txt -r requirements-bedrock.txt
+      - name: Start local OPA
+        run: |
+          docker compose -f infra/opa/compose.yaml up -d
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 1 http://127.0.0.1:18181/health
+      - name: Verify
+        run: |
+          make check
+          .venv/bin/python -m unittest discover -s tests -v
+          .venv/bin/python -m scripts.evaluate_incidents
+      - name: Stop local OPA
+        if: always()
+        run: docker compose -f infra/opa/compose.yaml down

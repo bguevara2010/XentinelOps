@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Phase 11
+
+- Reworked the README as the portfolio entry point and added the demo guide, architecture diagrams, threat model, and interview script.
+- Added a read-only GitHub Actions workflow for the local checks, regression suite, and simulated evaluator.
+- Rehearsed the read-only preflight and incident console in Kind. Verified simulated evidence, retrieval of a saved laboratory RCA, and a pending inventory replica preview.
+- Recorded the prior Slack, RCA approval, provider fallback, and Argo CD rollout and revert evidence for the presentation. Documented manual deployment, the absence of Terraform configuration, and production work.
+
 ### Phase 10
 
 - Persisted direct model usage and enforced a shared output-token budget per incident with atomic reservations and single-attempt Bedrock fallback.
