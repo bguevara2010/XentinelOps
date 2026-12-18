@@ -135,3 +135,15 @@ See the [Phase 09 guide](docs/phase-09.md) for the request and approval records,
 | Review checks | The eight evaluation cases, all 61 tests, and `make check` passed. |
 
 See the [Phase 10 guide](docs/phase-10.md) for the evidence, the active database cost calculation, and the instructions to open the dashboard.
+
+## Phase 11 · Verification complete
+
+| Check | Result |
+| --- | --- |
+| Portfolio entry point | The README links to the demo guide, both architecture diagrams, and the interview script. The architecture guide records design decisions and the threat model. |
+| Live rehearsal | The read-only preflight checked Kind, OPA, pgvector, and Argo CD. Chrome opened a new simulated incident, cited its saved diagnosis, retrieved an existing laboratory RCA using local embeddings, and generated a pending replica preview from one to two. Inventory's live Deployment spec matched its pre-rehearsal snapshot. |
+| Prior evidence | The interview script uses saved evidence for the Slack notification, RCA approval and indexing, Bedrock fallback, and Argo CD rollout through PR #10 and rollback through PR #11. The rehearsal sent no Slack messages, wrote nothing to GitHub, performed no sync, and made no billable model calls. |
+| Deployment and production work | The operator provisions and deploys the Kind lab manually and controls external publication and sync. The repository has no Terraform configuration. Production still requires managed identities and rotation, authenticated alert ingress, durable multi-instance state, branch protection, and operational recovery procedures. |
+| Review checks | All eight evaluator cases, all 61 tests, and `make check` passed locally. The GitHub Actions workflow is ready for a hosted run once the changes are published. |
+
+See the [demo guide](docs/demo.md), [architecture and deployment notes](docs/architecture.md), and [interview script](docs/demo-script.md).
