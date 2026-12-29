@@ -144,7 +144,13 @@ def triage(state: IncidentState) -> dict:
         r"\b(?:check|inspect|verify|revisa|verifica|consulta)\s+(?:the |el )?"
         r"(orders|inventory)\s+deployment\b", report,
     ))
-    services = service_names(context) or explicit_targets or service_names(report)
+    reported_services = service_names(report)
+    if reported_services == {"orders", "inventory"} and re.search(
+        r"\borders\b[^.!?\n]*\b502\b[^.!?\n]*"
+        r"\b(?:calling|querying|consultar|llamar a)\s+inventory\b", report,
+    ):
+        reported_services = {"orders"}
+    services = service_names(context) or explicit_targets or reported_services
     return {"affected_service": next(iter(services)) if len(services) == 1 else "unknown", "status": "triaged"}
 
 

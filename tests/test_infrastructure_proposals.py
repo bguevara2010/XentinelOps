@@ -1,3 +1,4 @@
+from gitops_fixture import isolated_inventory_main
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -12,6 +13,9 @@ from xentinelops_infrastructure import MANIFEST, PreviewUnavailable, ReplicaTarg
 
 
 class InfrastructureProposalTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(isolated_inventory_main())
+
     def test_preview_authorization_scope_and_restart(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
