@@ -26,7 +26,9 @@ class SlackIngestionTest(unittest.TestCase):
     def test_ack_precedes_post_and_reports_incident(self):
         def create(request, timeout):
             self.slack.ack.assert_called_once_with()
-            self.slack.respond.assert_not_called()
+            self.slack.respond.assert_called_once_with(
+                text="Report received. I’m starting the investigation…", response_type="ephemeral",
+            )
             self.assertEqual(request.full_url, "http://127.0.0.1:18086/incidents")
             self.assertEqual(request.get_method(), "POST")
             self.assertEqual(json.loads(request.data), {"report": "orders devuelve HTTP 502"})
@@ -37,6 +39,22 @@ class SlackIngestionTest(unittest.TestCase):
         self.http.assert_called_once()
         self.assertIn(INCIDENT_ID, self.slack.respond.call_args.kwargs["text"])
         self.assertIn("completed", self.slack.respond.call_args.kwargs["text"])
+        self.assertIn("is open in XentinelOps", self.slack.respond.call_args.kwargs["text"])
+        self.assertEqual(self.slack.respond.call_count, 2)
+
+    def test_status_links_to_existing_closed_ticket(self):
+        self.http.return_value = BytesIO(json.dumps({
+            "incident_id": INCIDENT_ID, "status": "completed", "closure": {"resolution": "restored"},
+        }).encode())
+
+        self.handle(f"status {INCIDENT_ID}")
+
+        request = self.http.call_args.args[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertEqual(request.full_url, f"http://127.0.0.1:18086/incidents/{INCIDENT_ID}")
+        message = self.slack.respond.call_args.kwargs["text"]
+        self.assertIn("is closed in XentinelOps", message)
+        self.assertIn(f"/console?incident={INCIDENT_ID}", message)
 
     def test_blank_report_does_not_call_api(self):
         self.handle("   ")

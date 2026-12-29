@@ -19,7 +19,9 @@ MANIFEST = "infra/demo/inventory.yaml"
 REQUEST = re.compile(
     r"(?:quiero (?:dos|2) réplicas de inventory|"
     r"(?:i want )?(?:two|2) replicas (?:of|for) inventory|"
-    r"scale inventory to (?:two|2) replicas)[.!]?",
+    r"scale inventory to (?:two|2) replicas|"
+    r"(?:i )?(?:need|want|add) (?:to add )?(?:one|1) more (?:pod|replica) (?:to|for) inventory|"
+    r"(?:agrega|agregar|necesito|quiero) (?:un|1) (?:pod|réplica) más (?:a|para|en) inventory)[.!]?",
     re.IGNORECASE,
 )
 
@@ -219,12 +221,15 @@ class Proposals:
 
 
     def record_publication(
-        self, incident_id: UUID, proposal_id: UUID, publication: DraftPublication,
+        self, incident_id: UUID, proposal_id: UUID, publication: DraftPublication, *, pending_draft: bool = False,
     ) -> Proposal:
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
             proposal = self.get(incident_id, proposal_id)
-            if proposal is None or proposal.status != "approved" or proposal.approval is None:
+            if proposal is None or not (
+                (proposal.status == "approved" and proposal.approval is not None)
+                or (pending_draft and proposal.status == "pending")
+            ):
                 raise ReviewConflict("Proposal approval is unavailable.")
             if proposal.publication is not None:
                 if proposal.publication != publication:

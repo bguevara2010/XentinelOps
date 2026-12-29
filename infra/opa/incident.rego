@@ -14,7 +14,7 @@ valid_subject if {
 decision := {"allow": true, "reason": "incident_read_role"} if {
     valid_subject
     input.role in {"viewer", "reviewer"}
-    input.action in {"incident.read", "incident.ask"}
+    input.action in {"incident.read", "incident.ask", "operations.read"}
 }
 
 decision := {"allow": true, "reason": "rca_reviewer_role"} if {
@@ -61,4 +61,10 @@ decision := {"allow": true, "reason": "approved_proposal_publisher"} if {
     input.role == "reviewer"
     input.action == "infra.publish"
     input.identity == input.proposal_approver
+}
+
+decision := {"allow": true, "reason": "operations_reviewer"} if {
+    valid_subject
+    input.role == "reviewer"
+    input.action in {"incident.create", "knowledge.write", "infra.draft"}
 }

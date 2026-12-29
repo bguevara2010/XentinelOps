@@ -57,6 +57,7 @@ class OllamaProvider:
     model: str = DEFAULT_MODEL
     timeout: float = DEFAULT_TIMEOUT
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
+    response_schema: dict | None = None
 
     def __post_init__(self) -> None:
         url = urlsplit(self.base_url)
@@ -76,6 +77,7 @@ class OllamaProvider:
                 "model": self.model,
                 "messages": list(messages),
                 "stream": False,
+                **({"format": self.response_schema} if self.response_schema is not None else {}),
                 "options": {"num_predict": self.max_output_tokens},
             }).encode("utf-8"),
             headers={"Content-Type": "application/json", "Accept": "application/json"},

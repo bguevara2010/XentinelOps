@@ -1,9 +1,10 @@
 <!doctype html>
 <html lang="en">
 <head>
+<link rel="icon" type="image/png" href="/console/logo.png">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>XentinelOps | Incident Console</title>
+<title>XentinelOps | Operations Console</title>
 <style>
 :root { color-scheme: light; font: 16px/1.55 system-ui, sans-serif; color: #142431; background: #eff3f7; }
 * { box-sizing: border-box; }
@@ -37,6 +38,52 @@ blockquote { margin-left: 0; border-left: 3px solid #7891a4; padding-left: 1rem;
 #approval, #publication { font-weight: 600; }
 [hidden] { display: none !important; }
 @media (max-width: 43rem) { #open, #ask, #incident, .proposal-form { grid-template-columns: 1fr; } }
+
+main, .brand-header { max-width: 82rem; }
+.brand-header { min-height: 4.4rem; }
+.brand-logo { width: 13.5rem; }
+#sign-out { margin-left: auto; }
+.login { max-width: 29rem; margin: 5rem auto; padding: 2rem; background: white; border: 1px solid #ccd9e2; border-radius: .9rem; box-shadow: 0 12px 35px #19345412; }
+.login button { margin-top: 1rem; }
+.workspace-heading, .section-heading { display:flex; align-items:center; justify-content:space-between; gap:.65rem; flex-wrap:wrap; }
+.workspace-heading h2 { font-size: 1.65rem; margin-bottom: 0; }
+.workspace-heading p, .muted { color:#4a6076; font-size: .9rem; }
+.workspace-heading nav { display:flex; gap:.75rem; flex-wrap:wrap; }
+.workspace-heading a { color:#14477f; font-weight:600; }
+.workspace-grid { display:grid; grid-template-columns:minmax(15rem, 1fr) minmax(0, 2fr); gap:1rem; margin: 1rem 0; }
+.workspace-grid section { box-shadow: 0 3px 12px #1934540a; }
+.section-heading h2 { margin:0; }
+.secondary { background:#f0f5fc; color:#173c6a; border-color:#bdd0e6; font-size:.85rem; }
+.incident-list { padding:0; margin:0; list-style:none; }
+.incident-list li + li { border-top:1px solid #e4ebf2; }
+.incident-list button { text-align:left; width:100%; background:transparent; color:#153e73; border:0; padding:.65rem .25rem; overflow-wrap:anywhere; }
+.incident-list button:hover { background:#eef5fb; }
+.assistant-form select { font:inherit; padding:.45rem; width:100%; border:1px solid #7891a4; border-radius:.35rem; background:white; color:#142431; }
+.assistant-selectors { display:grid; gap:.75rem; grid-template-columns:1fr 1fr; }
+.assistant-form button { margin-top:.8rem; }
+.operator-replies { display:grid; gap:.7rem; max-height:23rem; overflow:auto; margin-top:1rem; }
+.operator-replies article { border-left:3px solid #247b96; background:#f0f6fb; padding:.6rem .75rem; border-radius:.3rem; }
+.operator-replies p { margin:.15rem 0; white-space:pre-wrap; }
+#open { grid-template-columns:minmax(0,1fr) auto; }
+@media (max-width: 43rem) { .workspace-grid, .assistant-selectors, #open {grid-template-columns: 1fr;} }
+header { border-bottom: 1px solid #dae3ec; }
+body { background: #edf2f7; }
+main { margin-top: 1.45rem; }
+#sign-out { margin-left: 0; }
+.token-meter { margin-left:auto; padding:.55rem .85rem; border:1px solid #ccd9e2; border-radius:.55rem; background:#f4f8fc; }
+.token-meter strong, .token-meter small { display:block; }
+.token-meter small { color:#4a6076; }
+.operations-grid { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(17rem,1fr); gap:1rem; margin:1rem 0; align-items:start; }
+.workspace-grid { align-items:start; }
+.incident-list small { display:block; color:#4a6076; }
+.incident-list button[aria-current="true"] { background:#e9f1fa; box-shadow:inset 3px 0 #247b96; padding-left:.65rem; }
+.compact-form { display:grid; gap:.55rem; margin-top:.8rem; }
+.compact-form button, .split-actions button { justify-self:start; }
+textarea { width:100%; font:inherit; border:1px solid #7891a4; border-radius:.35rem; padding:.55rem; margin-top:.3rem; resize:vertical; }
+.split-actions { display:flex; gap:.5rem; flex-wrap:wrap; margin-top:.65rem; }
+#knowledge-results p { white-space:pre-wrap; }
+#incident { scroll-margin-top: 1rem; }
+@media (max-width: 47rem) { .operations-grid { grid-template-columns:1fr; } }
 </style>
 <script src="/console/incident.js" defer></script>
 </head>
@@ -44,31 +91,105 @@ blockquote { margin-left: 0; border-left: 3px solid #7891a4; padding-left: 1rem;
 <header>
   <div class="brand-header">
     <img class="brand-logo" src="/console/logo.png" alt="XentinelOps">
-    <h1>Incident Console</h1>
+    <h1>Operations Console</h1>
+    <div class="token-meter" id="workspace-meter" hidden>
+      <strong id="workspace-token-total">Model tokens</strong>
+      <small id="workspace-token-detail"></small>
+    </div>
+    <button id="sign-out" type="button" hidden>Sign out</button>
   </div>
 </header>
 <main>
-  <form id="open">
-    <label>Incident ID<input id="incident-id" required></label>
-    <label>Bearer credential<input id="credential" type="password" autocomplete="off" spellcheck="false"></label>
-    <button id="open-button" type="submit">Open incident</button>
+  <form id="operator-login" class="login">
+    <h2>Operator sign-in</h2>
+    <label id="demo-username" hidden>Username<input id="operator-name" autocomplete="username"></label>
+    <label><span id="login-secret-label">Access token</span><input id="operator-token" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Sign in</button>
+    <p id="operator-login-status" role="status"></p>
   </form>
+  <div id="operator-workspace" hidden>
+    <div class="workspace-heading">
+      <div><h2>Operations workspace</h2><p id="operator-identity"></p></div>
+      <nav aria-label="Observability tools">
+        <a href="http://127.0.0.1:13003/d/xentinelops-http/xentinelops-http-services" target="_blank" rel="noopener noreferrer">Service health</a>
+        <a href="http://127.0.0.1:13003/d/xentinelops-llmops/xentinelops-llmops" target="_blank" rel="noopener noreferrer">LLMOps</a>
+        <a href="http://127.0.0.1:16687/" target="_blank" rel="noopener noreferrer">Jaeger</a>
+        <a href="https://127.0.0.1:18082/" target="_blank" rel="noopener noreferrer">Argo CD</a>
+        <a id="operator-slack" hidden target="_blank" rel="noopener noreferrer">Open incident in Slack</a>
+      </nav>
+    </div>
+    <div class="operations-grid">
+    <section aria-labelledby="assistant-title">
+      <h2 id="assistant-title">Live operations</h2>
+      <form id="operator-ask" class="assistant-form">
+        <label>Question<input id="operator-question" maxlength="1000" placeholder="Are any inventory pods in CrashLoopBackOff?" required></label>
+        <button type="submit">Ask</button>
+        <button id="operator-reset" type="button" class="secondary">Clear chat</button>
+      </form>
+      <div id="operator-replies" class="operator-replies" aria-live="polite"></div>
+    </section>
+    <section aria-labelledby="change-title">
+      <h2 id="change-title">Infrastructure changes</h2>
+      <p class="muted">The demo supports scaling inventory to two replicas.</p>
+      <form id="workspace-change" class="compact-form">
+        <label>Requested change<textarea id="workspace-change-text" rows="2" maxlength="500" placeholder="Scale inventory to two replicas" required></textarea></label>
+        <button type="submit">Prepare change</button>
+      </form>
+      <p id="workspace-change-status" role="status"></p>
+      <details id="workspace-change-preview" hidden><summary>Manifest diff</summary><pre id="workspace-change-diff"></pre></details>
+      <button type="button" id="workspace-draft" hidden>Publish draft PR</button>
+      <p><a id="workspace-pr" target="_blank" rel="noopener noreferrer" hidden></a></p>
+    </section>
+    </div>
+    <div class="workspace-grid">
+      <section aria-labelledby="recent-title">
+        <div class="section-heading"><h2 id="recent-title">Recent incidents</h2><button id="refresh-incidents" type="button" class="secondary">Refresh</button></div>
+        <p id="recent-status" role="status"></p>
+        <ul id="recent-incidents" class="incident-list"></ul>
+        <div class="split-actions" aria-label="Incident pages">
+          <button id="incident-newer" class="secondary" type="button" hidden>Newer</button>
+          <button id="incident-older" class="secondary" type="button" hidden>Older</button>
+        </div>
+        <form id="workspace-report" class="compact-form" hidden>
+          <label>New incident<textarea id="workspace-report-text" rows="2" maxlength="500" required></textarea></label>
+          <button type="submit">Report incident</button>
+        </form>
+      </section>
+      <section aria-labelledby="history-title">
+        <h2 id="history-title">Incident history assistant</h2>
+        <p id="operator-context" class="muted"></p>
+        <form id="history-ask" class="assistant-form">
+          <label>Question<input id="history-question" maxlength="1000" placeholder="What were the last three incidents?" required></label>
+          <button type="submit">Ask</button>
+        <button id="history-reset" type="button" class="secondary">Clear chat</button>
+        </form>
+        <div id="history-replies" class="operator-replies" aria-live="polite"></div>
+        <p id="operator-usage" class="muted" role="status"></p>
+      </section>
+    </div>
+    <section aria-labelledby="knowledge-title">
+      <h2 id="knowledge-title">Knowledge base</h2>
+      <form id="knowledge-search" class="compact-form">
+        <label>Search policies, runbooks and approved RCAs<input id="knowledge-query" maxlength="400" required></label>
+        <button type="submit">Search knowledge</button>
+      </form>
+      <div id="knowledge-results" aria-live="polite"></div>
+      <form id="knowledge-write" class="compact-form" hidden>
+        <label>Policy title<input id="knowledge-policy-title" maxlength="120" required></label>
+        <label>Policy text<textarea id="knowledge-content" rows="4" maxlength="12000" required></textarea></label>
+        <p class="muted">Publishing the same title replaces its indexed content.</p>
+        <button type="submit">Index policy</button>
+        <p id="knowledge-status" role="status"></p>
+      </form>
+    </section>
+  </div>
   <p id="feedback" role="status" aria-live="polite"></p>
   <div id="incident" hidden>
-    <section class="wide"><h2>Report</h2><p id="report"></p><p id="investigation"></p></section>
+    <section class="wide"><h2 tabindex="-1" id="incident-detail-title">Incident details</h2><p id="report"></p><p id="investigation"></p><ul id="incident-drafts"></ul></section>
     <section><h2>Evidence</h2><pre id="evidence"></pre></section>
-    <section><h2>Diagnosis</h2><pre id="diagnosis"></pre></section>
+    <section><h2>Diagnosis</h2><div id="diagnosis"></div><details id="diagnosis-technical" hidden><summary>Technical details</summary><pre id="diagnosis-json"></pre></details></section>
     <section class="wide"><h2>Model usage</h2><p id="model-token-total"></p><p id="model-output-budget"></p><p id="model-estimated-cost"></p><ul id="model-tariffs"></ul><p id="fallback-summary-feedback" role="status" hidden></p><ul id="model-calls"></ul></section>
     <section class="wide"><h2>Retrieved references</h2><div id="references"></div></section>
-    <section class="wide">
-      <h2>Ask about this incident</h2>
-      <form id="ask">
-        <label>Question<input id="question" maxlength="1000" required></label>
-        <button id="ask-button" type="submit">Ask</button>
-      </form>
-      <p id="chat-answer" role="status" aria-live="polite"></p>
-      <ul id="chat-sources"></ul>
-    </section>
     <section class="wide">
       <h2>Request infrastructure change</h2>
       <p>Preview two replicas for inventory in xentinelops-demo.</p>
