@@ -1,3 +1,4 @@
+from gitops_fixture import isolated_inventory_main
 from functools import partial
 from hashlib import sha1, sha256
 import json
@@ -105,6 +106,7 @@ class SimulatedGitHub:
 
 class GitHubPublicationTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(isolated_inventory_main())
         root = Path(self.enterContext(TemporaryDirectory()))
         auth = root / "auth.json"
         auth.write_text(json.dumps({

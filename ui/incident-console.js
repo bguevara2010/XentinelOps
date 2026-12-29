@@ -40,19 +40,24 @@ function draftMarkdown(markdown) {
 }
 
 async function api(path, method = "GET", payload) {
+    const session = credential;
     const response = await fetch(path, {
         method,
-        headers: {Authorization: `Bearer ${credential}`, ...(payload ? {"Content-Type": "application/json"} : {})},
+        headers: {Authorization: session.startsWith("Basic ") ? session : `Bearer ${session}`, ...(payload ? {"Content-Type": "application/json"} : {})},
         body: payload ? JSON.stringify(payload) : undefined,
         cache: "no-store",
     });
+    if (session !== credential) throw new Error("The demo session changed.");
     if (response.status === 401) {
-        credential = "";
-        throw new Error("Enter a valid bearer credential.");
+        if (credential) lockWorkspace();
+        element("operator-login-status").textContent = "Check your sign-in credentials.";
+        throw new Error("Check your sign-in credentials.");
     }
     if (!response.ok) {
         const body = await response.json().catch(() => null);
-        throw new Error(typeof body?.detail === "string" ? body.detail : `Request failed (HTTP ${response.status}).`);
+        const error = new Error(typeof body?.detail === "string" ? body.detail : `Request failed (HTTP ${response.status}).`);
+        error.status = response.status;
+        throw error;
     }
     return response.json();
 }
@@ -95,12 +100,54 @@ function renderModelUsage(usage) {
     ].join(" · "))));
 }
 
+function renderDiagnosis(item) {
+    const diagnosis = item.diagnosis;
+    const panel = element("diagnosis");
+    const details = element("diagnosis-technical");
+    details.hidden = !diagnosis;
+    details.open = false;
+    element("diagnosis-json").textContent = diagnosis ? JSON.stringify(diagnosis, null, 2) : "";
+    const observed = diagnosis?.observed;
+    if (observed?.verified) {
+        const name = `${observed.namespace}/${observed.deployment}`;
+        const heading = observed.available_replicas === 0
+            ? `${name} had no available replicas.`
+            : `${name} had ${observed.available_replicas} available of ${observed.desired_replicas} desired replicas.`;
+        const impact = observed.available_replicas !== 0
+            ? "This is the deployment state at the time of the investigation."
+            : observed.desired_replicas === 0
+                ? "Kubernetes was configured for zero replicas, so the deployment had no pods to serve requests."
+                : "Kubernetes expected replicas, but none were available to serve requests.";
+        const cause = observed.desired_replicas === 0
+            ? "What changed the replica count is unverified. If there are upstream 502s, confirm the link with request logs or traces."
+            : "The underlying cause and its link to the reported symptom remain unverified. Check deployment events and request traces.";
+        panel.replaceChildren(text("p", heading), text("p", impact), text("p", cause));
+        return;
+    }
+    panel.textContent = diagnosis?.summary
+        ?? (item.traffic_review?.summary || "No diagnosis recorded.");
+}
+
 function render(data) {
     const item = data.incident;
     element("report").textContent = item.report;
-    element("investigation").textContent = `Investigation status: ${item.status} · Service: ${item.affected_service}`;
-    element("evidence").textContent = JSON.stringify(item.evidence, null, 2);
+    element("incident-drafts").replaceChildren(...(data.drafts ?? []).map((draft) => {
+        const link = text("a", `Draft PR #${draft.number}`);
+        link.href = draft.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        const item = document.createElement("li");
+        item.append(link);
+        return item;
+    }));
+    element("investigation").textContent = `${item.closure ? "Closed" : "Open"} · Investigation status: ${item.status} · Service: ${item.affected_service}`;
+    element("evidence").textContent = item.traffic_review
+        ? `${item.traffic_review.summary}\nSource: ${item.traffic_review.source}`
+        : JSON.stringify(item.evidence, null, 2);
+    if (item.context_prompt) element("investigation").textContent += ` · ${item.context_prompt}`;
     renderModelUsage(item.model_usage);
+    renderOperatorUsage(item.model_usage);
+    updateOperationsForm();
     const fallbackStatus = item.fallback_summary?.status;
     const fallbackMessages = {
         mcp_failed: "Direct MCP did not provide verified evidence. The summary model was not called.",
@@ -111,7 +158,7 @@ function render(data) {
     const message = fallbackMessages[fallbackStatus];
     fallbackFeedback.textContent = message ?? "";
     fallbackFeedback.hidden = !message;
-    element("diagnosis").textContent = item.diagnosis ? JSON.stringify(item.diagnosis, null, 2) : "No diagnosis recorded.";
+    renderDiagnosis(item);
     const references = document.createDocumentFragment();
     for (const reference of item.knowledge_context?.fragments ?? []) {
         references.append(text("h3", `${reference.title} · ${reference.section}`));
@@ -128,7 +175,7 @@ function render(data) {
     element("references").replaceChildren(references);
 
     const approval = item.rca_approval;
-    element("approval").textContent = approval ? "Approved" : "Awaiting approval";
+    element("approval").textContent = approval ? "Approved" : item.rca_markdown ? "Awaiting approval" : "No RCA yet";
     const publication = {
         published: "Published in RAG",
         not_published: "Not published in RAG",
@@ -157,7 +204,6 @@ function render(data) {
 async function run(action) {
     if (busy) return;
     busy = true;
-    element("open-button").disabled = true;
     element("approve").disabled = true;
     element("feedback").textContent = "";
     try {
@@ -167,28 +213,24 @@ async function run(action) {
         element("feedback").textContent = error.message;
     } finally {
         busy = false;
-        element("open-button").disabled = false;
         element("approve").disabled = false;
     }
 }
 
-element("open").addEventListener("submit", (event) => {
-    event.preventDefault();
-    run(async () => {
-        const input = element("credential");
-        if (input.value.trim()) credential = input.value.trim();
-        input.value = "";
-        element("question").value = "";
-        element("chat-answer").textContent = "";
-        element("chat-sources").replaceChildren();
-        element("proposal-id").value = "";
+function openIncident(id) {
+    return run(async () => {
+        const item = await api(`/console/incidents/${encodeURIComponent(id)}`);
+        openedId = id;
+        renderProposal(null);
         element("change-text").value = "";
         element("proposal-feedback").textContent = "";
-        renderProposal(null);
-        openedId = encodeURIComponent(element("incident-id").value.trim());
-        render(await api(`/console/incidents/${openedId}`));
+        render(item);
+        document.querySelectorAll("[data-incident-id]").forEach((button) =>
+            button.setAttribute("aria-current", String(button.dataset.incidentId === id)));
+        element("incident-detail-title").focus();
+        element("incident").scrollIntoView({block: "start"});
     });
-});
+}
 
 element("approve").addEventListener("click", () => run(async () => {
     await api(`/incidents/${openedId}/rca/approve`, "POST");
@@ -197,29 +239,7 @@ element("approve").addEventListener("click", () => run(async () => {
 }));
 
 
-element("ask").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (busy || element("ask-button").disabled) return;
-    const incidentId = openedId;
-    const question = element("question").value.trim();
-    if (!question) return;
-    element("ask-button").disabled = true;
-    element("chat-answer").textContent = "";
-    element("chat-sources").replaceChildren();
-    try {
-        const result = await api(`/console/incidents/${incidentId}/ask`, "POST", {question});
-        if (openedId !== incidentId) return;
-        element("chat-answer").textContent = result.answer;
-        renderModelUsage(result.model_usage);
-        element("chat-sources").replaceChildren(...result.sources.map(
-            (source) => text("li", `Source: ${source.label}`)
-        ));
-    } catch (error) {
-        if (openedId === incidentId) element("chat-answer").textContent = error.message;
-    } finally {
-        element("ask-button").disabled = false;
-    }
-});
+
 
 function renderProposal(proposal) {
     displayedProposal = proposal;
@@ -335,4 +355,323 @@ element("publish-change").addEventListener("click", async (event) => {
         button.textContent = "Publish draft PR";
         button.disabled = false;
     }
+});
+
+function lockWorkspace() {
+    credential = "";
+    openedId = "";
+    reviewerName = "";
+    element("operator-workspace").hidden = true;
+    element("operator-login").hidden = false;
+    element("sign-out").hidden = true;
+    element("workspace-meter").hidden = true;
+    element("incident").hidden = true;
+    element("recent-incidents").replaceChildren();
+    element("operator-reset").click();
+    element("history-reset").click();
+    element("operator-usage").textContent = "";
+}
+
+function renderOperatorUsage(usage) {
+    const budget = usage.output_budget;
+    const cost = usage.inference_cost;
+    const usd = cost.total_usd === null ? cost.status.replaceAll("_", " ") : `$${cost.total_usd}`;
+    element("operator-usage").textContent =
+        `Selected incident · Tokens measured: ${usage.measured_total_tokens ?? "unavailable"} · Output remaining: ${budget.remaining}/${budget.limit} · Estimated cost: ${usd}`;
+}
+
+let incidentOffset = 0;
+let workspaceDraft = null;
+let draftEnabled = false;
+let demoLogin = false;
+
+function renderWorkspaceUsage(usage) {
+    const format = new Intl.NumberFormat();
+    element("workspace-token-total").textContent = `${format.format(usage.input + usage.output)} measured tokens`;
+    element("workspace-token-detail").textContent =
+        `In ${format.format(usage.input)} · Out ${format.format(usage.output)}${usage.unknown_calls ? ` · ${usage.unknown_calls} incomplete calls` : ""}`;
+}
+
+async function refreshUsage() {
+    const result = await api("/console/operations");
+    renderWorkspaceUsage(result.token_usage);
+}
+
+async function refreshIncidents() {
+    const session = credential;
+    const data = await api(`/console/operations?offset=${incidentOffset}`);
+    if (session !== credential) return;
+    element("operator-identity").textContent = `${data.identity} · ${data.role} · Demo session`;
+    renderWorkspaceUsage(data.token_usage);
+    draftEnabled = data.draft_enabled;
+    const reviewer = data.role === "reviewer";
+    element("workspace-change").hidden = !reviewer;
+    element("workspace-report").hidden = !reviewer;
+    element("knowledge-write").hidden = !reviewer;
+    element("incident-older").hidden = !data.has_more;
+    element("incident-newer").hidden = incidentOffset === 0;
+    element("recent-title").textContent = incidentOffset ? "Past incidents" : "Recent incidents";
+    const slack = element("operator-slack");
+    slack.hidden = !data.slack_url;
+    if (data.slack_url) slack.href = data.slack_url;
+    else slack.removeAttribute("href");
+    element("recent-incidents").replaceChildren(...data.incidents.map((incident) => {
+        const item = document.createElement("li");
+        const button = text("button", incident.report);
+        button.type = "button";
+        button.dataset.incidentId = incident.id;
+        button.setAttribute("aria-current", String(incident.id === openedId));
+        const rca = incident.rca === "none" ? "No RCA" : `RCA ${incident.rca}`;
+        button.append(text("small", `${incident.service} · ${incident.lifecycle === "closed" ? "Closed" : "Open"} · ${rca}`));
+        button.addEventListener("click", () => openIncident(incident.id));
+        item.append(button);
+        return item;
+    }));
+    element("recent-status").textContent = data.incidents.length ? "" : "No incidents in this workspace yet.";
+    return data.incidents;
+}
+
+element("operator-login").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = event.submitter;
+    if (button.disabled) return;
+    button.disabled = true;
+    element("operator-login-status").textContent = "";
+    const secret = element("operator-token").value.trim();
+    const username = element("operator-name").value.trim();
+    credential = demoLogin
+        ? `Basic ${btoa(String.fromCharCode(...new TextEncoder().encode(`${username}:${secret}`)))}`
+        : secret;
+    element("operator-token").value = "";
+    try {
+        await refreshIncidents();
+        if (!credential) return;
+        element("operator-workspace").hidden = false;
+        element("operator-login").hidden = true;
+        element("sign-out").hidden = false;
+        element("workspace-meter").hidden = false;
+        updateOperationsForm();
+        const ticket = new URLSearchParams(window.location.search).get("incident");
+        if (ticket && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(ticket)) {
+            await openIncident(ticket);
+        }
+    } catch (error) {
+        lockWorkspace();
+        element("operator-login-status").textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+});
+
+element("sign-out").addEventListener("click", () => window.location.reload());
+element("refresh-incidents").addEventListener("click", async () => {
+    try {
+        await refreshIncidents();
+    } catch (error) {
+        element(credential ? "recent-status" : "operator-login-status").textContent = error.message;
+    }
+});
+
+function updateOperationsForm() {
+    element("operator-context").textContent = openedId
+        ? `Using incident ${openedId}`
+        : "Select an incident or ask for recent incidents.";
+}
+
+async function answerHistory(question, incidentId, history) {
+    const normalized = question.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    if (/\b(last|latest|recent|ultim[oa]s?|recientes?)\b/.test(normalized) && /inciden|ultima vez|last time/.test(normalized)) {
+        const {incidents} = await api("/console/operations");
+        const filter = normalized.match(/\b(orders|inventory)\b/)?.[0];
+        const statusCode = normalized.match(/\b[45][0-9]{2}\b/)?.[0];
+        const count = Math.min(12, Number(normalized.match(/\b[1-9][0-9]?\b(?![0-9])/)?.[0])
+            || (/\b(tres|three)\b/.test(normalized) ? 3 : /\b(last incident|ultimo incidente|ultima vez|last time)\b/.test(normalized) ? 1 : 5));
+        const matches = (incidents ?? []).filter((item) =>
+            (!filter || item.service === filter) && (!statusCode || item.report.includes(statusCode))
+        ).slice(0, count);
+        return {
+            answer: matches.length
+                ? matches.map((item) => `${item.report} · ${item.status} · ${item.id}`).join("\n")
+                : "No matching incident in the recent list.",
+            sources: [{label: "Saved incident records · up to 12 recent entries"}],
+        };
+    }
+    if (!incidentId) return {answer: "Select an incident from the list first."};
+    return api(`/console/incidents/${incidentId}/ask`, "POST", {question, history});
+}
+
+function bindAssistant(prefix, limit, ask) {
+    const formId = `${prefix}-ask`;
+    const inputId = `${prefix}-question`;
+    const repliesId = `${prefix}-replies`;
+    let turns = [];
+    let generation = 0;
+    element(`${prefix}-reset`).addEventListener("click", () => {
+        generation++;
+        turns = [];
+        element(inputId).value = "";
+        element(repliesId).replaceChildren();
+    });
+    element(formId).addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const button = event.submitter;
+        const input = element(inputId);
+        const question = input.value.trim();
+        if (!question || button.disabled) return;
+        const session = credential;
+        const incidentId = openedId;
+        const revision = generation;
+        const context = turns.filter((turn) => prefix === "operator" || turn.incidentId === incidentId)
+            .map(({question, answer}) => ({question, answer}));
+        const entry = document.createElement("article");
+        entry.append(text("strong", question));
+        const reply = text("p", "Checking…");
+        entry.append(reply);
+        const replies = element(repliesId);
+        replies.append(entry);
+        while (replies.childElementCount > limit) replies.firstElementChild.remove();
+        entry.scrollIntoView({block: "nearest"});
+        button.disabled = true;
+        try {
+            const result = await ask(question, incidentId, context.slice(-(limit - 1)));
+            if (session !== credential || generation !== revision) return;
+            turns.push({question, answer: result.answer.slice(0, 600), incidentId});
+            turns = turns.slice(-limit);
+            reply.textContent = result.answer;
+            for (const source of result.sources ?? []) entry.append(text("small", `Source: ${source.label}`));
+            if (result.source) entry.append(text("small", `Source: ${result.source} · ${result.observed_at}`));
+            if (result.model_usage && openedId === incidentId) {
+                renderOperatorUsage(result.model_usage);
+                renderModelUsage(result.model_usage);
+            }
+            input.value = "";
+            refreshUsage().catch(() => {});
+        } catch (error) {
+            if (session === credential && generation === revision) {
+                reply.textContent = error.message;
+                const slack = element("operator-slack");
+                if (prefix === "operator" && error.status === 403 &&
+                    error.message.startsWith("To request an infrastructure change") && !slack.hidden) {
+                    const link = text("a", "Open incident in Slack");
+                    link.href = slack.href;
+                    link.target = "_blank";
+                    link.rel = "noopener noreferrer";
+                    entry.append(link);
+                }
+            }
+            else if (!credential) element("operator-login-status").textContent = error.message;
+        } finally {
+            button.disabled = false;
+        }
+    });
+}
+
+bindAssistant("operator", 4,
+    (question, incidentId, history) => api("/console/operations/ask", "POST", {question, history}));
+bindAssistant("history", 10, answerHistory);
+
+
+fetch("/console/config", {cache: "no-store"}).then((response) => response.json()).then((config) => {
+    demoLogin = Boolean(config.demo_login);
+    element("demo-username").hidden = !demoLogin;
+    element("operator-name").required = demoLogin;
+    element("login-secret-label").textContent = demoLogin ? "Password" : "Access token";
+}).catch(() => {
+    element("operator-login-status").textContent = "Console configuration is unavailable.";
+});
+
+for (const [id, direction] of [["incident-older", 12], ["incident-newer", -12]]) {
+    element(id).addEventListener("click", async () => {
+        const previous = incidentOffset;
+        incidentOffset += direction;
+        try {
+            await refreshIncidents();
+        } catch (error) {
+            incidentOffset = previous;
+            element("recent-status").textContent = error.message;
+        }
+    });
+}
+
+function workspaceAction(formId, statusId, handler) {
+    element(formId).addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const button = event.submitter;
+        if (button.disabled) return;
+        button.disabled = true;
+        const status = element(statusId);
+        status.textContent = "Working…";
+        try {
+            await handler(status);
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            button.disabled = false;
+        }
+    });
+}
+
+workspaceAction("workspace-report", "recent-status", async () => {
+    const result = await api("/console/reports", "POST", {report: element("workspace-report-text").value.trim()});
+    element("workspace-report").reset();
+    incidentOffset = 0;
+    await refreshIncidents();
+    await openIncident(result.incident_id);
+});
+
+workspaceAction("workspace-change", "workspace-change-status", async (status) => {
+    workspaceDraft = null;
+    element("workspace-draft").hidden = true;
+    element("workspace-pr").hidden = true;
+    element("workspace-change-preview").hidden = true;
+    workspaceDraft = await api("/console/infrastructure", "POST", {request: element("workspace-change-text").value.trim()});
+    element("workspace-change-diff").textContent = workspaceDraft.diff;
+    element("workspace-change-preview").hidden = false;
+    element("workspace-change-preview").open = true;
+    element("workspace-draft").hidden = !draftEnabled;
+    status.textContent = draftEnabled ? "Review the diff, then publish the draft PR." : "Preview saved. Draft publishing is disabled.";
+    incidentOffset = 0;
+    await refreshIncidents();
+});
+
+element("workspace-draft").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    if (button.disabled || !workspaceDraft) return;
+    button.disabled = true;
+    const status = element("workspace-change-status");
+    status.textContent = "Publishing draft PR…";
+    try {
+        const {incident_id, proposal_id} = workspaceDraft;
+        const result = await api(`/console/infrastructure/${incident_id}/${proposal_id}/draft`, "POST");
+        const link = element("workspace-pr");
+        link.href = result.publication.url;
+        link.textContent = `Open draft PR #${result.publication.number}`;
+        link.hidden = false;
+        button.hidden = true;
+        status.textContent = "Draft PR published. Awaiting review in GitHub.";
+    } catch (error) {
+        status.textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+});
+
+workspaceAction("knowledge-write", "knowledge-status", async (status) => {
+    const result = await api("/console/knowledge", "POST", {
+        title: element("knowledge-policy-title").value.trim(), content: element("knowledge-content").value.trim(),
+    });
+    status.textContent = `Indexed ${result.chunks} sections. Reference: ${result.path}`;
+    element("knowledge-write").reset();
+});
+
+workspaceAction("knowledge-search", "knowledge-results", async (status) => {
+    const query = encodeURIComponent(element("knowledge-query").value.trim());
+    const data = await api(`/console/knowledge?query=${query}`);
+    status.replaceChildren(...data.results.map((item) => {
+        const entry = document.createElement("article");
+        entry.append(text("h3", item.title), text("small", `${item.source_type} · ${item.section} · ${item.path}`),
+            text("p", item.content.slice(0, 900)));
+        return entry;
+    }));
+    if (!data.results.length) status.textContent = "No knowledge entries found.";
 });

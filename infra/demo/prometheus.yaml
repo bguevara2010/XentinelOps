@@ -47,6 +47,21 @@ data:
               service: inventory
             annotations:
               summary: Inventory HTTP 5xx ratio is above 30%
+      - name: service-availability
+        rules:
+          - alert: DemoServiceUnavailable
+            expr: |
+              label_replace(
+                max by (namespace, deployment) (
+                  kube_deployment_status_replicas_available{
+                    namespace="xentinelops-demo",deployment=~"orders|inventory"
+                  }
+                ) == 0,
+                "service", "$1", "deployment", "(orders|inventory)"
+              )
+            for: 20s
+            annotations:
+              summary: "Deployment {{ $labels.service }} has no available replicas"
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -10,13 +10,14 @@ data:
       routes:
         - receiver: incident-webhook
           matchers:
-            - 'alertname="InventoryHighErrorRate"'
+            - 'alertname=~"InventoryHighErrorRate|DemoServiceUnavailable"'
     receivers:
       - name: local
       - name: incident-webhook
         webhook_configs:
           - url: http://172.18.0.1:18086/webhooks/alertmanager
             send_resolved: true
+            timeout: 3m
 ---
 apiVersion: apps/v1
 kind: Deployment

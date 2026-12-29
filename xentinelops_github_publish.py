@@ -1,15 +1,16 @@
 """Publish one approved proposal to the fixed repository without updating a ref."""
 
-from hashlib import sha1
+from hashlib import sha1, sha256
 from pathlib import Path
 import re
+
 
 import httpx
 from httpx import Client
 
 from xentinelops_github import REPOSITORY
 from xentinelops_infrastructure import (
-    MANIFEST, DraftPublication, Proposal, ReviewConflict, approved_content,
+    MANIFEST, DraftPublication, Proposal, ReviewConflict, approved_content, manifest_preview,
 )
 
 API = f"https://api.github.com/repos/{REPOSITORY}"
@@ -31,12 +32,20 @@ class GitHubPublisher:
     def __init__(self, token_file: Path) -> None:
         self.token_file = token_file
 
-    def publish(self, proposal: Proposal) -> DraftPublication:
-        content = approved_content(proposal)
+    def publish(self, proposal: Proposal, *, pending_draft: bool = False) -> DraftPublication:
+        if pending_draft and proposal.status == "pending" and proposal.approval is None:
+            content, diff = manifest_preview(proposal.base_sha, proposal.target)
+            if diff != proposal.diff or sha256(diff.encode()).hexdigest() != proposal.diff_sha256:
+                raise ReviewConflict("The saved preview does not match the reconstructed change.")
+        else:
+            content = approved_content(proposal)
         try:
             token = self.token_file.read_text(encoding="ascii").strip()
-            if not token or any(character.isspace() for character in token):
-                raise ValueError("Invalid publication credential")
+        except (OSError, UnicodeError):
+            raise PublicationUnavailable("The GitHub publication token file could not be read.") from None
+        if not token or any(character.isspace() for character in token):
+            raise PublicationUnavailable("The GitHub publication token file is empty or malformed.")
+        try:
             with Client(
                 base_url=API + "/", timeout=10, follow_redirects=False, trust_env=False,
                 headers={
@@ -49,9 +58,24 @@ class GitHubPublisher:
                 return DraftWriter(http).publish(proposal, content)
         except ReviewConflict:
             raise
-        except (OSError, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-            # Never pass the upstream response, request, or bearer credential to the API caller.
-            raise PublicationUnavailable("GitHub publication could not be confirmed. Retry to reconcile.") from None
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            detail = {
+                401: "Check whether the token expired or was revoked.",
+                403: "Check repository write permissions, organization approval, or GitHub rate limits.",
+                404: "Check whether the token can access the configured repository.",
+                422: "GitHub rejected the draft request. Check GitHub for an existing branch or pull request before retrying.",
+            }.get(status, "Check GitHub availability and retry the same proposal to reconcile.")
+            operation = f"{exc.request.method} {exc.request.url.path.rsplit('/repos/', 1)[-1]}"
+            raise PublicationUnavailable(f"GitHub returned HTTP {status} during {operation}. {detail}") from None
+        except httpx.RequestError:
+            raise PublicationUnavailable(
+                "Could not reach GitHub or confirm its response. Retry the same proposal to reconcile."
+            ) from None
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise PublicationUnavailable(
+                "GitHub returned an unexpected response. Retry the same proposal to reconcile."
+            ) from None
 
 
 class DraftWriter:
@@ -162,7 +186,8 @@ class DraftWriter:
             pull = self.post("pulls", {
                 "title": TITLE, "head": branch, "base": "main", "draft": True,
                 "body": (
-                    f"Approved XentinelOps proposal: {proposal.proposal_id}\n\n"
+                    f"XentinelOps proposal: {proposal.proposal_id}\n\n"
+                    f"Review status: {proposal.status}\n\n"
                     f"Base SHA: `{base}`\n\nDiff SHA-256: `{proposal.diff_sha256}`"
                 ),
             })

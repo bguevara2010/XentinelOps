@@ -17,7 +17,7 @@ from xentinelops_inference_cost import InferenceCost, Tariff, estimate, estimate
 from xentinelops_llm import ChatMessage, ChatProvider, ChatResult, ChatUsage
 from xentinelops_telemetry import IncidentTelemetry
 
-Operation = Literal["fallback_summary", "incident_chat"]
+Operation = Literal["fallback_summary", "incident_chat", "operations_chat"]
 Provider = Literal["bedrock", "ollama", "mock"]
 Outcome = Literal["pending", "succeeded", "failed"]
 
@@ -155,12 +155,13 @@ class ModelUsage:
 
     def chat(
         self, incident_id: str, provider: Provider, model: str, max_output_tokens: int,
-        client: ChatProvider, messages: Sequence[ChatMessage],
+        client: ChatProvider, messages: Sequence[ChatMessage], *,
+        operation: Operation = "incident_chat", region: str | None = None,
     ) -> ChatResult:
         with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            call_id = self.reserve(db, incident_id, "incident_chat", provider, model, max_output_tokens)
-        return self.invoke(call_id, client, messages, operation="incident_chat", provider=provider)
+            call_id = self.reserve(db, incident_id, operation, provider, model, max_output_tokens, region=region)
+        return self.invoke(call_id, client, messages, operation=operation, provider=provider)
 
     def invoke(
         self, call_id: str, client: ChatProvider, messages: Sequence[ChatMessage],
@@ -194,6 +195,19 @@ class ModelUsage:
                 WHERE call_id = ?
             """, (outcome, latency_ms, usage.prompt_tokens if usage else None,
                   usage.output_tokens if usage else None, model, call_id))
+
+    def totals(self) -> dict:
+        with closing(sqlite3.connect(self.db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute("""
+                SELECT provider, COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
+                    COUNT(*) FILTER (WHERE input_tokens IS NULL OR output_tokens IS NULL)
+                FROM incident_model_calls WHERE provider != 'mock' GROUP BY provider ORDER BY provider
+            """).fetchall()
+        return {
+            "input": sum(row[1] for row in rows), "output": sum(row[2] for row in rows),
+            "unknown_calls": sum(row[3] for row in rows),
+            "providers": {row[0]: row[1] + row[2] for row in rows},
+        }
 
     def collect(self):
         """Expose cumulative estimated spend for the configured incident database."""

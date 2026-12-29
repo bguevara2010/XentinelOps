@@ -126,7 +126,7 @@ def load_runbooks(connection) -> int:
             sections.append("Incident RCA")
         cursor.execute("""
             DELETE FROM runbook_chunks
-            WHERE (path, section) NOT IN (SELECT * FROM unnest(%s::text[], %s::text[]))
+            WHERE source_type != 'policy' AND (path, section) NOT IN (SELECT * FROM unnest(%s::text[], %s::text[]))
         """, (paths, sections))
         cursor.execute("SELECT count(*) FROM runbook_chunks")
         return cursor.fetchone()["count"]
@@ -192,3 +192,24 @@ def publication_status(approval: dict, markdown: str) -> str:
     except psycopg.Error:
         return "unavailable"
     return "published" if row else "not_published"
+
+
+def index_policy(title: str, content: str, author: str) -> dict:
+    from hashlib import sha256
+    from textwrap import wrap
+
+    path = "console/policies/" + sha256(title.casefold().encode()).hexdigest()[:24]
+    chunks = wrap(content, width=650, replace_whitespace=False)
+    try:
+        vectors = embed([f"{title}\n{chunk}" for chunk in chunks])
+        with connect() as connection, connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(hashtext('xentinelops_runbook_chunks'))")
+            cursor.execute("DELETE FROM runbook_chunks WHERE path = %s AND source_type = 'policy'", (path,))
+            cursor.executemany("""
+                INSERT INTO runbook_chunks (path, section, title, content, embedding, source_type, rca)
+                VALUES (%s, %s, %s, %s, %s::vector, 'policy', NULL)
+            """, [(path, f"Part {index}", title, f"Provided by {author}\n{chunk}", vector)
+                  for index, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True), 1)])
+    except (OSError, HTTPException, psycopg.Error, ValueError, KeyError, TypeError) as exc:
+        raise KnowledgeLookupError("Policy indexing failed. Verify the RAG database, schema and embedding model.") from exc
+    return {"path": path, "chunks": len(chunks)}

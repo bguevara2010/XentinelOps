@@ -18,7 +18,7 @@ class IncidentPolicy:
         self.url = base_url.rstrip("/") + "/v1/data/xentinelops/incident/decision"
 
     def decide(
-        self, identity: Identity, action: str, incident_id: UUID, *,
+        self, identity: Identity, action: str, incident_id: UUID | str, *,
         proposal_requester: str | None = None, proposal_approver: str | None = None,
     ) -> tuple[bool, str]:
         request = Request(
